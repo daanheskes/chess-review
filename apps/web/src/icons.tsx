@@ -1,4 +1,5 @@
 /** Small inline icons. They inherit colour from the text around them. */
+import { useCallback, useEffect, useRef } from 'react'
 
 export function BrandMark({ size = 22 }: { size?: number }) {
   // A win-chance trace that dips at one move: the yellow dot is where the game turned.
@@ -38,6 +39,10 @@ export function GearIcon() {
   )
 }
 
+const REPEAT_START_MS = 800
+const REPEAT_FASTEST_MS = 250
+const REPEAT_SPEEDUP = 0.925
+
 export function IconButton({
   label,
   d,
@@ -45,6 +50,7 @@ export function IconButton({
   disabled,
   outline = false,
   small = false,
+  repeat = false,
 }: {
   label: string
   d: string
@@ -53,14 +59,57 @@ export function IconButton({
   /** Draw the path as a stroke instead of a filled shape. */
   outline?: boolean
   small?: boolean
+  /** Keep firing onClick while held, starting slow and speeding up. */
+  repeat?: boolean
 }) {
+  const latest = useRef(onClick)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => {
+    latest.current = onClick
+  })
+  const stop = useCallback(() => clearTimeout(timer.current), [])
+  useEffect(() => stop, [stop])
+  useEffect(() => {
+    if (disabled) stop()
+  }, [disabled, stop])
+
+  const start = () => {
+    latest.current()
+    let delay = REPEAT_START_MS
+    const tick = () => {
+      latest.current()
+      delay = Math.max(REPEAT_FASTEST_MS, delay * REPEAT_SPEEDUP)
+      timer.current = setTimeout(tick, delay)
+    }
+    timer.current = setTimeout(tick, delay)
+  }
+
+  const holdProps = repeat
+    ? {
+        onPointerDown: (e: React.PointerEvent) => {
+          if (e.button !== 0 || disabled) return
+          stop()
+          start()
+        },
+        onPointerUp: stop,
+        onPointerLeave: stop,
+        onPointerCancel: stop,
+        onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+        // Pointer clicks already fired on press; only keyboard activation (detail 0) is left.
+        onClick: (e: React.MouseEvent) => {
+          if (e.detail === 0) onClick()
+        },
+      }
+    : { onClick }
+
   return (
     <button
       className={`icon${small ? ' sm' : ''}`}
       aria-label={label}
       title={label}
-      onClick={onClick}
       disabled={disabled}
+      {...holdProps}
     >
       <svg
         viewBox="0 0 24 24"

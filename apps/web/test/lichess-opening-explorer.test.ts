@@ -42,6 +42,21 @@ describe('Lichess opening explorer', () => {
     expect(options?.headers).toEqual({ Accept: 'application/json', Authorization: 'Bearer token' })
   })
 
+  it('combines multiple selected rating groups in the Explorer request', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('{"moves":[]}'))
+    await fetchOpeningMove('fen', [0, 1600, 2200], 'token', undefined, fetchImpl)
+
+    const [request] = fetchImpl.mock.calls[0]!
+    const url = request instanceof Request ? request.url : String(request)
+    expect(new URL(url).searchParams.get('ratings')).toBe('0,1600,2200')
+  })
+
+  it('rejects an empty rating group selection', async () => {
+    await expect(fetchOpeningMove('fen', [], 'token')).rejects.toThrow(
+      'Select at least one Lichess rating group.',
+    )
+  })
+
   it('returns no move when Lichess has no games in the selected group', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response('{"moves":[]}', { status: 200 }))
     await expect(fetchOpeningMove('fen', 0, 'token', undefined, fetchImpl)).resolves.toBeNull()

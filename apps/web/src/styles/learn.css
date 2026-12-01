@@ -388,6 +388,123 @@
 .learn-level > div span {
   color: var(--ink-2);
 }
+.learn-switch,
+.learn-free-ratings label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.learn-free-ratings input {
+  width: 1rem;
+  height: 1rem;
+  min-height: 0;
+  margin: 0;
+}
+.learn-free-toggle {
+  flex-basis: 100%;
+  font-weight: 600;
+}
+.learn-switch {
+  cursor: pointer;
+}
+.learn-switch input {
+  appearance: none;
+  position: relative;
+  width: 2.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border: 1px solid var(--ink-2);
+  border-radius: 999px;
+  background: var(--line);
+  cursor: inherit;
+}
+.learn-switch input::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.25rem - 6px);
+  height: calc(1.25rem - 6px);
+  border-radius: 50%;
+  background: #fff;
+  content: '';
+}
+.learn-switch input:checked {
+  border-color: var(--ink-2);
+  background: #fff;
+}
+.learn-switch input:checked::before {
+  left: calc(100% - 1.25rem + 2px);
+  background: #111612;
+}
+.learn-switch input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.learn-switch:has(input:disabled) {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.learn-level > .learn-free-settings {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.learn-free-ratings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.learn-free-ratings legend {
+  margin-bottom: var(--s-2);
+  font-weight: 600;
+}
+.learn-free-ratings-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.learn-move-cell {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  align-self: end;
+}
+.learn-training-moves {
+  flex: none;
+  max-height: 280px;
+}
+.learn-training-moves .mcell {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.learn-move-mistake {
+  opacity: 0.48;
+}
+.learn-move-quality {
+  display: inline-grid;
+  width: 1.15rem;
+  height: 1.15rem;
+  place-items: center;
+  margin-left: var(--s-1);
+  border-radius: 50%;
+  font-family: var(--font-text);
+  font-size: 0.75rem;
+  font-weight: 800;
+  line-height: 1;
+  vertical-align: middle;
+}
+.learn-move-error-badge {
+  background: var(--t-blunder);
+  color: #fff;
+}
 .learn-level-badge.beginner {
   color: var(--won);
   background: var(--won-bg);
@@ -496,5 +613,8 @@
   }
   .learn .stage-side {
     display: flex;
+  }
+  .learn .train-panel .learn-training-moves {
+    order: 1;
   }
 }

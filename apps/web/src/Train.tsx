@@ -1269,12 +1269,14 @@ function PuzzleCard({
                     label="Previous move"
                     onClick={() => stepExploration(continuation.at - 1)}
                     disabled={continuation.at === 0}
+                    repeat
                     d="M15 5l-8 7 8 7z"
                   />
                   <IconButton
                     label="Next move"
                     onClick={() => stepExploration(continuation.at + 1)}
                     disabled={continuation.at === continuation.moves.length}
+                    repeat
                     d="M9 5l8 7-8 7z"
                   />
                   <IconButton

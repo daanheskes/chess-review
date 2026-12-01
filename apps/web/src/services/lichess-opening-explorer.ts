@@ -49,16 +49,18 @@ function standardUci(move: ExplorerMove): string {
 
 export async function fetchOpeningMove(
   fen: string,
-  rating: number,
+  rating: number | readonly number[],
   token: string,
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
   random: () => number = Math.random,
 ): Promise<ExplorerMove | null> {
+  const ratings = typeof rating === 'number' ? [rating] : rating
+  if (ratings.length === 0) throw new RangeError('Select at least one Lichess rating group.')
   const query = new URLSearchParams({
     variant: 'standard',
     speeds: 'rapid',
-    ratings: String(rating),
+    ratings: ratings.join(','),
     fen,
     moves: '256',
     topGames: '0',

@@ -521,12 +521,14 @@ export function ReviewView({
                   label="Previous move"
                   onClick={() => walk(at - 1)}
                   disabled={at === 0}
+                  repeat
                   d="M15 5l-8 7 8 7z"
                 />
                 <IconButton
                   label="Next move"
                   onClick={() => walk(at + 1)}
                   disabled={at === end}
+                  repeat
                   d="M9 5l8 7-8 7z"
                 />
                 <IconButton

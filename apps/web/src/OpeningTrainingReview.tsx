@@ -1,15 +1,18 @@
-import { winPercent, type Label } from '@chessreview/core'
+import { PRESETS, loadBook, settingsFor, winPercent, type Label, type PresetName } from '@chessreview/core'
 import { useEffect, useMemo, useState } from 'react'
 import { EvalBar } from './EvalBar'
 import { explore, fenOf, play, stepTo, targets, type Exploration } from './explore'
 import { ExplorePanel } from './ExplorePanel'
-import { useLiveEval } from './hooks'
+import { useAsync, useLiveEval } from './hooks'
 import { IconButton } from './icons'
-import { evalText } from './labels'
+import { evalText, META } from './labels'
 import { LegalMoveMarker } from './LegalMoveMarker'
 import { type openingGame } from './opening-lines'
+import { openingAttemptLabel } from './opening-training'
 import { BOARDS, usePrefs } from './prefs'
 import { isLight, NAMED_PIECES, reducedMotion, VisibleChessboard } from './pieces'
+import { getLiveAnalysis } from './services'
+import { ENGINE_ID } from './services/engine'
 
 export interface OpeningAttemptError {
   ply: number
@@ -20,33 +23,252 @@ export interface OpeningAttemptError {
   kind: 'Incorrect move' | Label
 }
 
-type TrainingMove = ReturnType<typeof openingGame>['moves'][number]
-type ReviewStep = { fen: string; label: string; uci?: string; error?: OpeningAttemptError }
+type TrainingMove = ReturnType<typeof openingGame>['moves'][number] & { engine?: boolean }
+type ReviewStep = {
+  fen: string
+  label: string
+  uci?: string
+  error?: OpeningAttemptError
+  quality?: Label
+  ply?: number
+  number?: number
+  color?: 'w' | 'b'
+  san?: string
+  engine?: boolean
+}
+
+export function MoveLabelBadge({ label }: { label: Label }) {
+  return (
+    <span
+      className="move-badge learn-move-quality"
+      role="img"
+      aria-label={label}
+      title={META[label].help}
+      style={{ background: META[label].color, color: META[label].fg }}
+    >
+      {META[label].glyph}
+    </span>
+  )
+}
+
+export function PieceMoveBadge({ label }: { label: Label }) {
+  return (
+    <span
+      className="badge"
+      role="img"
+      aria-label={label}
+      title={label}
+      style={{ background: META[label].color, color: META[label].fg }}
+    >
+      {META[label].glyph}
+    </span>
+  )
+}
+
+export function StockfishMoveBadge() {
+  return (
+    <span
+      className="badge"
+      role="img"
+      aria-label="Stockfish played the best move"
+      title="Stockfish played the best move"
+      style={{ background: '#fff' }}
+    >
+      🖥️
+    </span>
+  )
+}
+
+export async function evaluateOpeningMoveLabels(
+  moves: TrainingMove[],
+  moveLabels: Array<{ ply: number; label: Label }>,
+  preset: PresetName,
+  signal: AbortSignal,
+) {
+  const labels = new Map(moveLabels.map(({ ply, label }) => [ply, label]))
+  const engine = getLiveAnalysis()
+  const book = await loadBook()
+  const limits = PRESETS[preset]
+  for (const [index, move] of moves.entries()) {
+    if (labels.has(move.ply)) continue
+    const before = await engine.analyse(move.fenBefore, limits, signal)
+    const after = await engine.analyse(move.fenAfter, limits, signal)
+    const previousMove = moves[index - 1]
+    const previous = previousMove
+      ? { move: previousMove, evaluation: await engine.analyse(previousMove.fenBefore, limits, signal) }
+      : undefined
+    labels.set(
+      move.ply,
+      openingAttemptLabel(move, before, after, book, settingsFor(preset, ENGINE_ID), previous),
+    )
+  }
+  return labels
+}
+
+export interface OpeningTrainingMoveEntry {
+  id: string
+  ply: number
+  number: number
+  color: 'w' | 'b'
+  san: string
+  label?: Label
+  mistake?: boolean
+  stepIndex?: number
+  engine?: boolean
+}
+
+export function OpeningTrainingMoveTable({
+  entries,
+  showMoveBadges,
+  currentEntryId,
+  onSelect,
+}: {
+  entries: OpeningTrainingMoveEntry[]
+  showMoveBadges: boolean
+  currentEntryId?: string
+  onSelect?: (stepIndex: number) => void
+}) {
+  const rows = useMemo(() => {
+    const byNumber = new Map<
+      number,
+      { number: number; white: OpeningTrainingMoveEntry[]; black: OpeningTrainingMoveEntry[] }
+    >()
+    for (const entry of entries) {
+      let row = byNumber.get(entry.number)
+      if (!row) {
+        row = { number: entry.number, white: [], black: [] }
+        byNumber.set(entry.number, row)
+      }
+      row[entry.color === 'w' ? 'white' : 'black'].push(entry)
+    }
+    return Array.from(byNumber.values()).sort((a, b) => a.number - b.number)
+  }, [entries])
+
+  return (
+    <div className="moves learn-training-moves" role="list" aria-label="Moves">
+      {rows.map((row) => (
+        <div className="mrow" role="listitem" key={row.number}>
+          <span className="mnum">{row.number}</span>
+          {[row.white, row.black].map((cell, index) => (
+            <div className="learn-move-cell" key={index === 0 ? 'white' : 'black'}>
+              {cell
+                .reduce<Array<{ entry: OpeningTrainingMoveEntry; ids: string[] }>>((groups, entry) => {
+                  const last = groups.at(-1)
+                  if (
+                    entry.mistake &&
+                    last?.entry.mistake &&
+                    last.entry.ply === entry.ply &&
+                    last.entry.san === entry.san
+                  ) {
+                    last.entry = entry
+                    last.ids.push(entry.id)
+                  } else {
+                    groups.push({ entry, ids: [entry.id] })
+                  }
+                  return groups
+                }, [])
+                .map(({ entry, ids }) => {
+                  const current = ids.includes(currentEntryId ?? '')
+                  const stepIndex = entry.stepIndex
+                  const select = onSelect
+                  const moveName = `${entry.san}${ids.length > 1 ? ` x${ids.length}` : ''}`
+                  const label = entry.label
+                    ? `${moveName}, ${entry.label}`
+                    : entry.mistake
+                      ? `${moveName}, Incorrect move`
+                      : moveName
+                  const accessibleLabel = entry.engine ? `${label}, Played by Stockfish` : label
+                  const content = (
+                    <>
+                      {moveName}
+                      {entry.engine && (
+                        <span role="img" aria-label="Played by Stockfish" title="Played by Stockfish">
+                          {' '}
+                          🖥️
+                        </span>
+                      )}
+                      {showMoveBadges && entry.label ? (
+                        <MoveLabelBadge label={entry.label} />
+                      ) : (
+                        entry.mistake && (
+                          <span
+                            className="move-badge learn-move-error-badge"
+                            title="Incorrect move"
+                            aria-hidden="true"
+                          >
+                            ×
+                          </span>
+                        )
+                      )}
+                    </>
+                  )
+                  return select && stepIndex !== undefined ? (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={`mcell${entry.mistake ? ' learn-move-mistake' : ''}`}
+                      aria-current={current}
+                      aria-label={accessibleLabel}
+                      onClick={() => select(stepIndex)}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <span
+                      key={entry.id}
+                      className={`mcell${entry.mistake ? ' learn-move-mistake' : ''}`}
+                      aria-current={current}
+                    >
+                      {content}
+                    </span>
+                  )
+                })}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 export function OpeningTrainingReview({
   initialFen,
   moves,
   errors,
+  moveLabels,
   side,
+  showEvaluationBar,
   variation,
   result,
   nextLevel,
   startDisabled,
   needsLichess,
   onStart,
+  onStartFromVariation,
 }: {
   initialFen: string
   moves: TrainingMove[]
   errors: OpeningAttemptError[]
+  moveLabels: Array<{ ply: number; label: Label }>
   side: 'w' | 'b'
+  showEvaluationBar: boolean
   variation: string
   result: string
   nextLevel: string
   startDisabled: boolean
   needsLichess: boolean
   onStart: () => void
+  onStartFromVariation?: () => void
 }) {
+  const { preset, board } = usePrefs()
+  const analysis = useAsync(`${preset}`, (signal) =>
+    evaluateOpeningMoveLabels(moves, moveLabels, preset, signal),
+  )
   const steps = useMemo(() => {
+    const labelsByPly = new Map(moveLabels.map(({ ply, label }) => [ply, label]))
+    if (!analysis.loading && !analysis.error && analysis.value) {
+      for (const [ply, label] of analysis.value) labelsByPly.set(ply, label)
+    }
     const result: ReviewStep[] = [{ fen: initialFen, label: 'Start' }]
     moves.forEach((move, index) => {
       for (const error of errors.filter((item) => item.ply === index)) {
@@ -55,25 +277,62 @@ export function OpeningTrainingReview({
           label: `${move.number}${move.color === 'w' ? '.' : '…'} ${error.san}`,
           uci: error.uci,
           error,
+          quality: error.kind === 'Incorrect move' ? undefined : error.kind,
+          ply: error.ply + 1,
+          number: move.number,
+          color: move.color,
+          san: error.san,
         })
       }
       result.push({
         fen: move.fenAfter,
         label: `${move.number}${move.color === 'w' ? '.' : '…'} ${move.san}`,
         uci: move.uci,
+        quality: labelsByPly.get(move.ply),
+        ply: move.ply,
+        number: move.number,
+        color: move.color,
+        san: move.san,
+        engine: move.engine,
       })
     })
     for (const error of errors.filter((item) => item.ply === moves.length)) {
-      const [, turn, , , , number] = error.fenBefore.split(' ')
+      const position = error.fenBefore.split(' ')
       result.push({
         fen: error.fenAfter,
-        label: `${number}${turn === 'w' ? '.' : '…'} ${error.san}`,
+        label: `${position[5]}${position[1] === 'w' ? '.' : '…'} ${error.san}`,
         uci: error.uci,
         error,
+        quality: error.kind === 'Incorrect move' ? undefined : error.kind,
+        ply: error.ply + 1,
+        number: Number(position[5] ?? 1),
+        color: position[1] === 'b' ? 'b' : 'w',
+        san: error.san,
       })
     }
     return result
-  }, [errors, initialFen, moves])
+  }, [analysis.error, analysis.loading, analysis.value, errors, initialFen, moveLabels, moves])
+  const moveEntries = useMemo(
+    () =>
+      steps.slice(1).flatMap((step, index) =>
+        step.ply === undefined || step.number === undefined || !step.color || !step.san
+          ? []
+          : [
+              {
+                id: `review-${index}`,
+                ply: step.ply,
+                number: step.number,
+                color: step.color,
+                san: step.san,
+                label: step.quality,
+                mistake: !!step.error,
+                stepIndex: index + 1,
+                engine: step.engine,
+              },
+            ],
+      ),
+    [steps],
+  )
   const [index, setIndex] = useState(steps.length - 1)
   const [showBest, setShowBest] = useState(true)
   const [flipped, setFlipped] = useState(side === 'b')
@@ -83,7 +342,6 @@ export function OpeningTrainingReview({
   const fen = exploring ? fenOf(exploring) : step.fen
   const turn = fen.split(' ')[1]
   const { live, thinking, error } = useLiveEval(fen)
-  const { board } = usePrefs()
   const squares = BOARDS[board]
   const best = showBest && !error ? live?.line[0] : undefined
   const arrows = best
@@ -93,6 +351,7 @@ export function OpeningTrainingReview({
   const dots = picked ? targets(fen, picked) : []
   const at = exploring ? exploring.at : index
   const end = exploring ? exploring.moves.length : steps.length - 1
+  const currentEntryId = moveEntries.find((entry) => entry.stepIndex === index)?.id
   const walk = (next: number) => {
     if (exploring) setExploring(stepTo(exploring, next))
     else setIndex(Math.max(0, Math.min(steps.length - 1, next)))
@@ -137,12 +396,14 @@ export function OpeningTrainingReview({
   return (
     <div className="stage train-stage">
       <section className="boardcol" aria-label="Opening board">
-        <div className="board-row">
-          <EvalBar
-            win={live && !error ? winPercent(live.eval.cp) : 50}
-            evalLabel={thinking ? '…' : error ? 'unavailable' : live ? evalText(live.eval) : '…'}
-            orientation={flipped ? 'black' : 'white'}
-          />
+        <div className={showEvaluationBar ? 'board-row' : undefined}>
+          {showEvaluationBar && (
+            <EvalBar
+              win={live && !error ? winPercent(live.eval.cp) : 50}
+              evalLabel={thinking ? '…' : error ? 'unavailable' : live ? evalText(live.eval) : '…'}
+              orientation={flipped ? 'black' : 'white'}
+            />
+          )}
           <div
             className="board"
             role="group"
@@ -187,6 +448,19 @@ export function OpeningTrainingReview({
                       {dots.includes(square) && (
                         <LegalMoveMarker capture={!!piece && piece.pieceType[0] !== turn} hovered={false} />
                       )}
+                      {!exploring && step.engine && step.uci?.slice(2, 4) === square && (
+                        <StockfishMoveBadge />
+                      )}
+                      {!exploring && !step.engine && step.quality && step.uci?.slice(2, 4) === square && (
+                        <PieceMoveBadge label={step.quality} />
+                      )}
+                      {!exploring &&
+                        step.error?.kind === 'Incorrect move' &&
+                        step.uci?.slice(2, 4) === square && (
+                          <span className="wrong-move-marker" role="img" aria-label="Incorrect move">
+                            ×
+                          </span>
+                        )}
                     </div>
                   ),
                 }}
@@ -206,12 +480,14 @@ export function OpeningTrainingReview({
               label="Previous move"
               onClick={() => walk(at - 1)}
               disabled={at === 0}
+              repeat
               d="M15 5l-8 7 8 7z"
             />
             <IconButton
               label="Next move"
               onClick={() => walk(at + 1)}
               disabled={at === end}
+              repeat
               d="M9 5l8 7-8 7z"
             />
             <IconButton
@@ -243,11 +519,24 @@ export function OpeningTrainingReview({
           <button type="button" className="cta" disabled={startDisabled} onClick={onStart}>
             {needsLichess ? 'Connect Lichess to continue' : `Start ${nextLevel}`}
           </button>
+          {onStartFromVariation && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={startDisabled}
+              onClick={onStartFromVariation}
+            >
+              Start from variation
+            </button>
+          )}
         </div>
         <div>
           <h3>Review · {variation}</h3>
           {!exploring && (
-            <p className="muted">{step.error ? `${step.error.kind}: ${step.label}.` : step.label}</p>
+            <p className="muted">
+              {step.error ? `${step.error.kind}: ${step.label}.` : step.label}
+              {step.quality && <MoveLabelBadge label={step.quality} />}
+            </p>
           )}
         </div>
         <label className="best-toggle">
@@ -260,6 +549,13 @@ export function OpeningTrainingReview({
           <kbd aria-hidden="true">B</kbd>
         </label>
         {thinking && <p role="status">Stockfish is evaluating this position…</p>}
+        {analysis.loading && <p role="status">Stockfish is evaluating move badges…</p>}
+        {!!analysis.error && (
+          <p className="error" role="alert">
+            Stockfish could not evaluate move badges:{' '}
+            {analysis.error instanceof Error ? analysis.error.message : 'Unknown engine error.'}
+          </p>
+        )}
         {!!error && (
           <p className="error" role="alert">
             Stockfish could not evaluate this position:{' '}
@@ -277,23 +573,15 @@ export function OpeningTrainingReview({
             movesLabel="Exploration moves"
           />
         )}
-        <div className="learn-moves" aria-label="Practice moves">
-          {steps.map((item, stepIndex) => (
-            <button
-              key={stepIndex}
-              type="button"
-              className={item.error ? 'learn-review-error' : undefined}
-              aria-current={index === stepIndex ? 'step' : undefined}
-              onClick={() => {
-                setIndex(stepIndex)
-                backToOpening()
-              }}
-            >
-              {item.label}
-              {item.error ? ` (${item.error.kind})` : ''}
-            </button>
-          ))}
-        </div>
+        <OpeningTrainingMoveTable
+          entries={moveEntries}
+          showMoveBadges
+          currentEntryId={currentEntryId}
+          onSelect={(stepIndex) => {
+            setIndex(stepIndex)
+            backToOpening()
+          }}
+        />
         <p className="muted">
           Use the arrow keys to step through moves, B to toggle the best move, and Esc to return to the
           opening.

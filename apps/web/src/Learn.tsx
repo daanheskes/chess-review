@@ -1,9 +1,20 @@
-import { PRESETS, loadBook, sanOf, settingsFor, terminal } from '@chessreview/core'
+import { PRESETS, loadBook, sanOf, settingsFor, terminal, winPercent, type Label } from '@chessreview/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './AppHeader'
+import { EvalBar } from './EvalBar'
 import { explore, fenOf, play, targets } from './explore'
+import { useAsync, useLiveEval } from './hooks'
+import { evalText } from './labels'
 import { LegalMoveMarker } from './LegalMoveMarker'
-import { OpeningTrainingReview, type OpeningAttemptError } from './OpeningTrainingReview'
+import {
+  OpeningTrainingMoveTable,
+  OpeningTrainingReview,
+  PieceMoveBadge,
+  StockfishMoveBadge,
+  evaluateOpeningMoveLabels,
+  type OpeningAttemptError,
+  type OpeningTrainingMoveEntry,
+} from './OpeningTrainingReview'
 import {
   curatedOpeningDescriptions,
   curatedOpeningIds,
@@ -35,6 +46,7 @@ import {
   getLiveAnalysis,
   getLichessToken,
   LichessExplorerError,
+  OPENING_RATING_GROUPS,
   ratingGroupForLevel,
   type ExplorerLevel,
 } from './services'
@@ -49,6 +61,7 @@ type Saved = { id: string; side: Side }
 type Progress = Saved & { correct: number; total: number }
 type Completion = Saved & { done: number; total: number }
 type TrainingLevel = OpeningTrainingLevel
+type OpeningMove = ReturnType<typeof openingGame>['moves'][number] & { engine?: boolean }
 type LevelStats = { highestLevel: TrainingLevel; attempts: number; errors: number }
 type LevelProgress = Saved & { level: TrainingLevel; mastered: boolean; stats?: LevelStats }
 function openingLevelName(level: TrainingLevel): string {
@@ -66,10 +79,18 @@ const REPERTOIRE_KEY = 'chessreview.opening-repertoire'
 const PROGRESS_KEY = 'chessreview.opening-progress'
 const COMPLETION_KEY = 'chessreview.opening-completion'
 const LEVEL_KEY = 'chessreview.opening-levels'
+const START_POSITION_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 const PLAYBACK_DELAY = 1200
 const OPPONENT_DELAY = 650
 const WRONG_MOVE_DELAY = 1000
 const ENGINE_WRONG_MOVE_DELAY = 300
+const OPENING_RATINGS = Object.values(OPENING_RATING_GROUPS)
+
+function openingRatingGroupName(rating: number): string {
+  if (rating === 0) return '0–999'
+  if (rating === 2500) return '2500+'
+  return `${rating}–${rating + (rating === 2200 ? 299 : 199)}`
+}
 
 function waitForDelay(duration: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
@@ -97,6 +118,18 @@ function sameOpening(first: Saved, second: Saved): boolean {
 
 function openingUrl(name: string, side: Side, line?: OpeningLine): string {
   return `#/openings/${openingSlug(name)}${line ? `/${openingLineSlug(line)}` : ''}?side=${side}`
+}
+
+function practiceUrl(side: Side): string {
+  return `#/openings/practice?side=${side}`
+}
+
+const PRACTICE_LINE: OpeningLine = {
+  id: 'practice-without-opening',
+  eco: '',
+  name: 'Practice without opening',
+  pgn: '',
+  types: [],
 }
 
 function readRepertoire(): { saved: Saved[]; error: string | null } {
@@ -249,11 +282,18 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
   const hasFilters = sideFilter !== 'all' || level !== 'Any level' || style !== 'Any style'
   const [path = '', query = ''] = hash.split('?')
   const segments = path.split('/').slice(2)
-  const group = segments[0] ? openingGroups.find((item) => openingSlug(item.name) === segments[0]) : undefined
+  const practiceWithoutOpening = segments[0] === 'practice' && segments.length === 1
+  const group =
+    segments[0] && !practiceWithoutOpening
+      ? openingGroups.find((item) => openingSlug(item.name) === segments[0])
+      : undefined
   const selected = segments[1]
     ? group?.lines.find((line) => openingLineSlug(line) === segments[1])
     : undefined
-  const invalidRoute = !!segments[0] && (!group || (!!segments[1] && !selected) || segments.length > 2)
+  const invalidRoute =
+    !practiceWithoutOpening &&
+    !!segments[0] &&
+    (!group || (!!segments[1] && !selected) || segments.length > 2)
   const requestedSide = new URLSearchParams(query).get('side')
   const side: Side =
     requestedSide === 'w' || requestedSide === 'b'
@@ -414,7 +454,11 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
         )}
         <div className="insights-head">
           <div className="learn-title">
-            <h1>{selected?.name ?? group?.name ?? 'Openings'}</h1>
+            <h1>
+              {selected?.name ??
+                group?.name ??
+                (practiceWithoutOpening ? 'Practice without opening' : 'Openings')}
+            </h1>
             {group && !selected && !invalidRoute && (
               <RepertoireStar
                 name={group.name}
@@ -552,7 +596,33 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
             }
           />
         )}
-        {invalidRoute ? (
+        {practiceWithoutOpening ? (
+          <section className="learn-details" aria-label="Practice without opening">
+            <p className="muted">Play freely from the starting position, without required opening moves.</p>
+            <div className="learn-actions">
+              <Segmented
+                label="Play as"
+                value={side}
+                options={[
+                  { value: 'w', label: 'White' },
+                  { value: 'b', label: 'Black' },
+                ]}
+                onChange={(value) => navigate(practiceUrl(value))}
+              />
+            </div>
+            <OpeningBoard
+              key={`practice-without-opening|${side}`}
+              line={PRACTICE_LINE}
+              side={side}
+              level={levels.entries.find((entry) => entry.id === PRACTICE_LINE.id && entry.side === side)}
+              levelError={false}
+              freePracticeOnly
+              onLevelChange={recordLevel}
+              onComplete={() => {}}
+              onAdvance={() => {}}
+            />
+          </section>
+        ) : invalidRoute ? (
           <p role="alert">
             This opening or line could not be found. <a href="#/openings">Back to openings</a>
           </p>
@@ -647,7 +717,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
               })}
             </div>
           </section>
-        ) : !group ? (
+        ) : !group && !practiceWithoutOpening ? (
           <>
             {repertoire.saved.length === 0 && (
               <section className="learn-starter" aria-labelledby="starter-title">
@@ -721,6 +791,9 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
                   ? 'All openings'
                   : `Openings for ${sideFilter === 'w' ? 'White' : 'Black'}`}
               </h2>
+              <button type="button" className="secondary" onClick={() => navigate(practiceUrl('w'))}>
+                Practice without opening
+              </button>
             </div>
             <div className="learn-filter-summary">
               <span>
@@ -1067,6 +1140,7 @@ function OpeningBoard({
   side,
   level: savedLevel,
   levelError,
+  freePracticeOnly = false,
   onLevelChange,
   onComplete,
   onAdvance,
@@ -1075,6 +1149,7 @@ function OpeningBoard({
   side: Side
   level: LevelProgress | undefined
   levelError: boolean
+  freePracticeOnly?: boolean
   onLevelChange: (
     id: string,
     side: Side,
@@ -1086,11 +1161,22 @@ function OpeningBoard({
   onComplete: (id: string, side: Side, correct: number, total: number) => void
   onAdvance: (id: string, side: Side, done: number, total: number) => void
 }) {
-  const game = useMemo(() => openingGame(line), [line])
+  const game = useMemo((): Pick<ReturnType<typeof openingGame>, 'moves' | 'fens'> => {
+    if (freePracticeOnly) return { moves: [], fens: [START_POSITION_FEN] }
+    const { moves, fens } = openingGame(line)
+    return { moves, fens }
+  }, [line, freePracticeOnly])
   const prefs = usePrefs()
   const squares = BOARDS[prefs.board]
-  const level = savedLevel?.level ?? 0
+  const level = savedLevel?.level ?? (freePracticeOnly ? 4 : 0)
+  const [freeMode, setFreeMode] = useState(freePracticeOnly)
+  const [freeRatings, setFreeRatings] = useState<number[]>([])
+  const [showMoveBadges, setShowMoveBadges] = useState(false)
+  const [showEvaluationBar, setShowEvaluationBar] = useState(false)
+  const [showBestMove, setShowBestMove] = useState(false)
+  const [startedFromVariation, setStartedFromVariation] = useState(false)
   const [engineFallback, setEngineFallback] = useState(false)
+  const [engineOpponent, setEngineOpponent] = useState(false)
   const [phase, setPhase] = useState<'ready' | 'playing' | 'result'>('ready')
   const [result, setResult] = useState('')
   const [ply, setPly] = useState(0)
@@ -1103,11 +1189,14 @@ function OpeningBoard({
   const [engineHint, setEngineHint] = useState<string | undefined>()
   const [missedPlies, setMissedPlies] = useState<number[]>([])
   const [errors, setErrors] = useState<OpeningAttemptError[]>([])
-  const [extraMoves, setExtraMoves] = useState<typeof game.moves>([])
+  const [moveLabels, setMoveLabels] = useState<Record<number, Label>>({})
+  const [extraMoves, setExtraMoves] = useState<OpeningMove[]>([])
   const [extraFens, setExtraFens] = useState<string[]>([])
-  const [review, setReview] = useState<{ moves: typeof game.moves; errors: OpeningAttemptError[] } | null>(
-    null,
-  )
+  const [review, setReview] = useState<{
+    moves: OpeningMove[]
+    errors: OpeningAttemptError[]
+    moveLabels: Array<{ ply: number; label: Label }>
+  } | null>(null)
   const [auth, setAuth] = useState(() => {
     try {
       return { token: getLichessToken(), error: '' }
@@ -1121,67 +1210,197 @@ function OpeningBoard({
   const [lichessError, setLichessError] = useState('')
   const [engineError, setEngineError] = useState('')
   const [evaluating, setEvaluating] = useState(false)
+  const [evaluatingBadge, setEvaluatingBadge] = useState(false)
   const [fetchingExplorer, setFetchingExplorer] = useState(false)
   const analysisRequest = useRef<AbortController | null>(null)
   const explorerRequest = useRef<AbortController | null>(null)
   const analysisId = useRef(0)
-  const allMoves = useMemo(() => [...game.moves, ...extraMoves], [game.moves, extraMoves])
+  const moveLabelsRef = useRef<Record<number, Label>>({})
+  const allMoves = useMemo<OpeningMove[]>(() => [...game.moves, ...extraMoves], [game.moves, extraMoves])
   const allFens = useMemo(() => [...game.fens, ...extraFens], [game.fens, extraFens])
+  const practiceBadges = useAsync(
+    freeMode && showMoveBadges && phase === 'playing' && ply > (startedFromVariation ? game.moves.length : 0)
+      ? `${line.id}|${prefs.preset}|${allMoves
+          .slice(startedFromVariation ? game.moves.length : 0, ply)
+          .map((move) => move.uci)
+          .join(',')}`
+      : null,
+    (signal) =>
+      evaluateOpeningMoveLabels(
+        allMoves.slice(startedFromVariation ? game.moves.length : 0, ply),
+        Object.entries(moveLabels).map(([ply, label]) => ({ ply: Number(ply), label })),
+        prefs.preset,
+        signal,
+      ),
+  )
+  const practiceMoveEntries = useMemo<OpeningTrainingMoveEntry[]>(() => {
+    const mistakes = errors.map((error, index) => {
+      const position = error.fenBefore.split(' ')
+      const color: OpeningTrainingMoveEntry['color'] = position[1] === 'b' ? 'b' : 'w'
+      return {
+        id: `mistake-${index}`,
+        ply: error.ply + 1,
+        number: Number(position[5] ?? 1),
+        color,
+        san: error.san,
+        label: error.kind === 'Incorrect move' ? undefined : error.kind,
+        mistake: true,
+      }
+    })
+    const played = allMoves.slice(startedFromVariation ? game.moves.length : 0, ply).map((move) => ({
+      id: `move-${move.ply}`,
+      ply: move.ply,
+      number: move.number,
+      color: move.color,
+      san: move.san,
+      engine: move.engine,
+      label:
+        moveLabels[move.ply] ??
+        (freeMode && showMoveBadges ? practiceBadges.value?.get(move.ply) : undefined),
+    }))
+    return [...mistakes, ...played]
+  }, [
+    allMoves,
+    errors,
+    practiceBadges.value,
+    freeMode,
+    game.moves.length,
+    moveLabels,
+    ply,
+    showMoveBadges,
+    startedFromVariation,
+  ])
   const total = allMoves.filter((move) => move.color === side).length
   const extraPlayed = extraMoves.filter((move) => move.color === side).length
   const extraRequired = level >= 4 ? requiredOpeningMoves(level as ExplorerLevel) : 0
-  const finished = level < 4 && ply >= allMoves.length
   const fen = wrong?.fen ?? pendingMove?.fen ?? allFens[ply]!
+  const evaluationPaused = !!wrong || !!pendingMove || evaluating || evaluatingBadge || fetchingExplorer
+  const variationMove = freeMode ? game.moves[ply]?.uci : undefined
+  const evaluation = useLiveEval(
+    freeMode &&
+      (showEvaluationBar || (showBestMove && !variationMove)) &&
+      phase !== 'result' &&
+      !evaluationPaused
+      ? fen
+      : null,
+  )
   const sideToMove = fen.split(' ')[1] === 'b' ? 'b' : 'w'
-  const opponentTurn = phase === 'playing' && level > 0 && !finished && sideToMove !== side
+  const finished = !freeMode && level < 4 && ply >= allMoves.length
+  const usesExplorer = freeMode || level >= 4
+  const canPractice = freeMode || level > 0
+  const opponentTurn = phase === 'playing' && canPractice && !finished && sideToMove !== side
   const canPlay =
-    phase === 'playing' &&
-    level > 0 &&
+    (phase === 'playing' || phase === 'ready') &&
+    canPractice &&
     !finished &&
-    !opponentTurn &&
+    sideToMove === side &&
     !wrong &&
     !evaluating &&
-    (level < 4 || !!auth.token)
+    !evaluatingBadge &&
+    !practiceBadges.loading &&
+    (!usesExplorer || !!auth.token)
   const last = wrong?.uci ?? pendingMove?.uci ?? allMoves[ply - 1]?.uci
+  const enginePlayedLast = !wrong && !pendingMove && allMoves[ply - 1]?.engine === true
+  const wrongError = wrong && errors.at(-1)?.fenAfter === wrong.fen ? errors.at(-1) : undefined
+  const pieceBadge =
+    freeMode && showMoveBadges && !pendingMove && !enginePlayedLast
+      ? wrong
+        ? wrongError?.kind === 'Incorrect move'
+          ? undefined
+          : wrongError?.kind
+        : (moveLabels[ply] ?? practiceBadges.value?.get(ply))
+      : undefined
   const dots = canPlay && picked ? targets(fen, picked) : []
-  const hint = canPlay && (level < 3 || hintRevealed) ? (game.moves[ply]?.uci ?? engineHint) : undefined
-  const arrows =
-    hint && (level === 1 || hintRevealed)
+  const hint =
+    canPlay && (hintRevealed || (!freeMode && level < 3)) ? (game.moves[ply]?.uci ?? engineHint) : undefined
+  const bestMove =
+    freeMode && showBestMove && !evaluationPaused && phase !== 'result'
+      ? (variationMove ?? evaluation.live?.line[0])
+      : undefined
+  const arrows = [
+    ...(hint && (level === 1 || hintRevealed) && !(variationMove && bestMove === hint)
       ? [{ startSquare: hint.slice(0, 2), endSquare: hint.slice(2, 4), color: '#2E8B62' }]
-      : []
+      : []),
+    ...(bestMove && (bestMove !== hint || variationMove)
+      ? [
+          {
+            startSquare: bestMove.slice(0, 2),
+            endSquare: bestMove.slice(2, 4),
+            color: variationMove ? '#4C7FD6' : '#2E8B62',
+          },
+        ]
+      : []),
+  ]
 
   const finishPractice = useCallback(
-    (ending?: string, completedMoves: typeof allMoves = allMoves, gaveUp = false) => {
-      const completedTotal = completedMoves.filter((move) => move.color === side).length
-      const missedCount = missedPlies.length
-      if (!gaveUp) onComplete(line.id, side, completedTotal - missedCount, completedTotal)
-      const { level: nextLevel, mastered } = advanceOpeningLevel(level, missedCount > 0)
-      const unchanged = gaveUp && missedCount === 0
-      const transition = gaveUp
-        ? unchanged
-          ? 'You gave up. Your level stays the same.'
-          : 'You gave up. Your level dropped.'
-        : mastered
-          ? '🎉 GM Level completed! You can practice it again.'
-          : missedCount > 0
-            ? 'Level completed with mistakes.'
-            : '🎉 Level completed.'
-      const message = ending ? `${ending} ${transition}` : transition
-      if (unchanged || onLevelChange(line.id, side, nextLevel, mastered, errors.length, !gaveUp)) {
-        setResult(message)
+    (
+      ending?: string,
+      completedMoves: OpeningMove[] = allMoves,
+      gaveUp = false,
+      labels: Record<number, Label> = moveLabelsRef.current,
+      lineWasSkipped = startedFromVariation,
+      completedErrors = errors,
+    ) => {
+      if (freeMode) {
+        setResult(
+          ending === 'Free practice stopped.'
+            ? ending
+            : ending
+              ? `${ending} Free practice complete.`
+              : 'Free practice complete.',
+        )
       } else {
-        setResult('Your attempt finished, but the training level could not be saved.')
+        const completedTotal = completedMoves.filter((move) => move.color === side).length
+        const missedCount = missedPlies.length
+        if (!gaveUp && !lineWasSkipped)
+          onComplete(line.id, side, completedTotal - missedCount, completedTotal)
+        const { level: nextLevel, mastered } = advanceOpeningLevel(level, missedCount > 0)
+        const unchanged = gaveUp && missedCount === 0
+        const transition = gaveUp
+          ? unchanged
+            ? 'You gave up. Your level stays the same.'
+            : 'You gave up. Your level dropped.'
+          : mastered
+            ? '🎉 GM Level completed! You can practice it again.'
+            : missedCount > 0
+              ? 'Level completed with mistakes.'
+              : '🎉 Level completed.'
+        const message = ending ? `${ending} ${transition}` : transition
+        if (unchanged || onLevelChange(line.id, side, nextLevel, mastered, completedErrors.length, !gaveUp)) {
+          setResult(message)
+        } else {
+          setResult('Your attempt finished, but the training level could not be saved.')
+        }
       }
-      setReview({ moves: completedMoves, errors })
+      setReview({
+        moves: completedMoves,
+        errors: completedErrors,
+        moveLabels: Object.entries(labels).map(([ply, label]) => ({ ply: Number(ply), label })),
+      })
       setPhase('result')
     },
-    [allMoves, errors, level, line.id, missedPlies, onComplete, onLevelChange, side],
+    [
+      allMoves,
+      errors,
+      freeMode,
+      level,
+      line.id,
+      missedPlies,
+      onComplete,
+      onLevelChange,
+      side,
+      startedFromVariation,
+    ],
   )
 
   const finishIncomplete = useCallback(() => {
-    setResult('The game ended before you completed the required moves. Restart to try again.')
-    setPhase('result')
-  }, [])
+    if (freeMode) {
+      finishPractice('The game ended.')
+    } else {
+      setResult('The game ended before you completed the required moves. Restart to try again.')
+      setPhase('result')
+    }
+  }, [finishPractice, freeMode])
 
   useEffect(
     () => () => {
@@ -1194,7 +1413,7 @@ function OpeningBoard({
   )
 
   useEffect(() => {
-    if (phase !== 'playing' || level !== 0 || finished) return
+    if (phase !== 'playing' || level !== 0 || freeMode || finished) return
     const timer = window.setTimeout(() => {
       if (ply + 1 === game.moves.length) {
         const saved = onLevelChange(line.id, side, 1, false)
@@ -1208,22 +1427,35 @@ function OpeningBoard({
       setPly((current) => current + 1)
     }, PLAYBACK_DELAY)
     return () => window.clearTimeout(timer)
-  }, [phase, level, finished, ply, game.moves.length, onLevelChange, line.id, side])
+  }, [phase, level, freeMode, finished, ply, game.moves.length, onLevelChange, line.id, side])
 
   useEffect(() => {
-    if (!opponentTurn || wrong || evaluating || fetchingExplorer) return
+    if (!opponentTurn || wrong || evaluating || fetchingExplorer || practiceBadges.loading) return
     const fixedMove = game.moves[ply]
     if (!fixedMove) return
     const timer = window.setTimeout(() => {
-      if (ply + 1 === game.moves.length && level < 4) finishPractice()
+      if (ply + 1 === game.moves.length && level < 4 && !freeMode) finishPractice()
       else if (terminal(game.fens[ply + 1]!)) {
-        if (level >= 4) finishIncomplete()
-        else finishPractice('The line ends here.')
+        if (level >= 4 && !freeMode) finishIncomplete()
+        else finishPractice('The line ends here.', freeMode ? allMoves.slice(0, ply + 1) : allMoves)
       }
       setPly((current) => current + 1)
     }, OPPONENT_DELAY)
     return () => window.clearTimeout(timer)
-  }, [opponentTurn, wrong, evaluating, fetchingExplorer, game, ply, level, finishPractice, finishIncomplete])
+  }, [
+    opponentTurn,
+    wrong,
+    evaluating,
+    fetchingExplorer,
+    practiceBadges.loading,
+    allMoves,
+    game,
+    ply,
+    level,
+    freeMode,
+    finishPractice,
+    finishIncomplete,
+  ])
 
   useEffect(() => {
     if (!wrong) return
@@ -1231,95 +1463,166 @@ function OpeningBoard({
     return () => window.clearTimeout(timer)
   }, [wrong])
 
-  const playExplorerMove = async (position: string, playedMoves: typeof allMoves) => {
-  if (!auth.token) {
-    setLichessError('Connect to Lichess to continue this training level.')
-    return
-  }
-  const controller = new AbortController()
-  explorerRequest.current?.abort()
-  explorerRequest.current = controller
-  setFetchingExplorer(true)
-  setEngineFallback(false)
-  setLichessError('')
-  setEngineError('')
-  const rating = ratingGroupForLevel(level as ExplorerLevel)
-  const started = performance.now()
-  let usedEngineFallback = false
+  const playExplorerMove = async (
+    position: string,
+    playedMoves: OpeningMove[],
+    lineWasSkipped = startedFromVariation,
+    initialReply = false,
+  ) => {
+    if (!auth.token && !engineOpponent) {
+      setLichessError('Connect to Lichess to continue this training mode.')
+      return
+    }
+    const controller = new AbortController()
+    explorerRequest.current?.abort()
+    explorerRequest.current = controller
+    setFetchingExplorer(true)
+    setEngineFallback(false)
+    setLichessError('')
+    setEngineError('')
+    const ratings = freeMode
+      ? freeRatings.length > 0
+        ? freeRatings
+        : OPENING_RATINGS
+      : [ratingGroupForLevel(level as ExplorerLevel)]
+    const ratingNames = ratings.map(openingRatingGroupName).join(', ')
+    const started = performance.now()
+    let failureSource: 'lichess' | 'engine' | 'badges' = 'lichess'
 
-  try {
-    const move = await fetchOpeningMove(position, rating, auth.token, controller.signal)
-    if (controller.signal.aborted) return
+    try {
+      let moveUci: string | undefined
+      if (engineOpponent) {
+        failureSource = 'engine'
+        setEngineFallback(true)
+      } else {
+        const move = await fetchOpeningMove(position, ratings, auth.token!, controller.signal)
+        if (controller.signal.aborted) return
+        moveUci = move?.uci
+        if (!moveUci) {
+          failureSource = 'engine'
+          setEngineFallback(true)
+          setEngineOpponent(true)
+        }
+      }
 
-    let moveUci: string | undefined = move?.uci
-
-    if (!moveUci) {
-      usedEngineFallback = true
-      setEngineFallback(true)
-      const analysis = getLiveAnalysis()
-      const evaluation = await analysis.analyse(position, PRESETS[prefs.preset], controller.signal)
-      if (controller.signal.aborted) return
-      moveUci = evaluation.line[0]
+      if (failureSource === 'engine') {
+        const analysis = getLiveAnalysis()
+        const evaluation = await analysis.analyse(position, PRESETS[prefs.preset], controller.signal)
+        if (controller.signal.aborted) return
+        moveUci = evaluation.line[0]
+        if (!moveUci) {
+          setEngineError(
+            `No rapid games in rating groups ${ratingNames} continue this position, and Stockfish did not return a move.`,
+          )
+          return
+        }
+      }
       if (!moveUci) {
-        setEngineError(
-          `No rapid games in the Lichess rating group ${rating} continue this position, and Stockfish did not return a move.`,
-        )
+        setEngineError('Stockfish did not return a move for this position.')
         return
       }
-    }
+      const engineMove = failureSource === 'engine'
 
-    const next = play(explore(position), moveUci.slice(0, 2), moveUci.slice(2, 4), moveUci[4])
-    if (!next) {
-      if (usedEngineFallback) {
-        setEngineError('Stockfish returned a move that is illegal in this position.')
-      } else {
-        setLichessError('Lichess returned a move that is illegal in this position.')
+      const next = play(explore(position), moveUci.slice(0, 2), moveUci.slice(2, 4), moveUci[4])
+      if (!next) {
+        if (failureSource === 'engine') {
+          setEngineError('Stockfish returned a move that is illegal in this position.')
+        } else {
+          setLichessError('Lichess returned a move that is illegal in this position.')
+        }
+        return
       }
-      return
-    }
-    if (
-      !(await waitForDelay(
-        Math.max(0, OPPONENT_DELAY - (performance.now() - started)),
-        controller.signal,
-      )) ||
-      controller.signal.aborted
-    )
-      return
-    const nextFen = fenOf(next)
-    const newMove: (typeof game.moves)[number] = {
-      ply: playedMoves.length + 1,
-      color: position.split(' ')[1] === 'b' ? 'b' : 'w',
-      number: Number(position.split(' ')[5] ?? 1),
-      san: sanOf(position, moveUci),
-      uci: moveUci,
-      promotion: moveUci.length === 5,
-      fenBefore: position,
-      fenAfter: nextFen,
-      clockMs: null,
-    }
-    setExtraMoves((current) => [...current, newMove])
-    setExtraFens((current) => [...current, nextFen])
-    setPly((current) => current + 1)
-    if (terminal(nextFen)) finishIncomplete()
-  } catch (error) {
-    if (controller.signal.aborted) return
-    if (!usedEngineFallback && error instanceof LichessExplorerError && error.kind === 'unauthorized') {
-      clearLichessToken()
-      setAuth({ token: null, error: '' })
-    }
-    if (usedEngineFallback) {
-      setEngineError(error instanceof Error ? error.message : 'Stockfish could not choose a reply move.')
-    } else {
-      setLichessError(error instanceof Error ? error.message : 'Lichess Opening Explorer failed.')
-    }
-  } finally {
-    if (explorerRequest.current === controller) {
-      explorerRequest.current = null
-      setFetchingExplorer(false)
-      setEngineFallback(false)
+      const nextFen = fenOf(next)
+      const newMove: OpeningMove = {
+        ply: playedMoves.length + 1,
+        color: position.split(' ')[1] === 'b' ? 'b' : 'w',
+        number: Number(position.split(' ')[5] ?? 1),
+        san: sanOf(position, moveUci),
+        uci: moveUci,
+        promotion: moveUci.length === 5,
+        fenBefore: position,
+        fenAfter: nextFen,
+        clockMs: null,
+        ...(engineMove ? { engine: true } : {}),
+      }
+
+      let moveLabel: Label | undefined
+      if (freeMode && showMoveBadges) {
+        failureSource = 'badges'
+        setEvaluatingBadge(true)
+        const analysis = getLiveAnalysis()
+        const before = await analysis.analyse(position, PRESETS[prefs.preset], controller.signal)
+        const after = await analysis.analyse(nextFen, PRESETS[prefs.preset], controller.signal)
+        if (controller.signal.aborted) return
+        moveLabel = openingAttemptLabel(
+          newMove,
+          before,
+          after,
+          await loadBook(),
+          settingsFor(prefs.preset, ENGINE_ID),
+        )
+      }
+
+      if (
+        !(await waitForDelay(
+          Math.max(0, OPPONENT_DELAY - (performance.now() - started)),
+          controller.signal,
+        )) ||
+        controller.signal.aborted
+      )
+        return
+
+      const completedMoves = [...playedMoves, newMove]
+      const nextLabels = moveLabel
+        ? { ...moveLabelsRef.current, [newMove.ply]: moveLabel }
+        : moveLabelsRef.current
+      if (moveLabel) {
+        moveLabelsRef.current = nextLabels
+        setMoveLabels(nextLabels)
+      }
+      setExtraMoves((current) => [...current, newMove])
+      setExtraFens((current) => [...current, nextFen])
+      setPly((current) => current + 1)
+
+      if (terminal(nextFen)) {
+        if (freeMode)
+          finishPractice(
+            'The game ended.',
+            completedMoves,
+            false,
+            nextLabels,
+            lineWasSkipped,
+            initialReply ? [] : errors,
+          )
+        else finishIncomplete()
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (
+        failureSource === 'lichess' &&
+        error instanceof LichessExplorerError &&
+        error.kind === 'unauthorized'
+      ) {
+        clearLichessToken()
+        setAuth({ token: null, error: '' })
+      }
+      const message = error instanceof Error ? error.message : 'Unknown error.'
+      if (failureSource === 'engine') {
+        setEngineError(`Stockfish could not choose a reply: ${message}`)
+      } else if (failureSource === 'badges') {
+        setEngineError(`Stockfish could not evaluate the move badge: ${message}`)
+      } else {
+        setLichessError(message)
+      }
+    } finally {
+      if (explorerRequest.current === controller) {
+        explorerRequest.current = null
+        setFetchingExplorer(false)
+        setEngineFallback(false)
+        setEvaluatingBadge(false)
+      }
     }
   }
-}
 
   const tryMove = (from: string, to: string) => {
     if (!canPlay) return false
@@ -1328,6 +1631,7 @@ function OpeningBoard({
     const next = play(explore(fen), from, to, promotion)
     if (!next) return false
     const uci = next.moves[0]!
+    if (phase === 'ready') setPhase('playing')
     setPicked(null)
     setLichessError('')
     setEngineError('')
@@ -1339,15 +1643,15 @@ function OpeningBoard({
         setHintRevealed(false)
         setEngineHint(undefined)
         const done = game.moves.slice(0, ply + 1).filter((move) => move.color === side).length
-        onAdvance(line.id, side, done, game.moves.filter((move) => move.color === side).length)
-        if (level < 4 && ply + 1 === game.moves.length) finishPractice()
+        if (!freeMode) onAdvance(line.id, side, done, game.moves.filter((move) => move.color === side).length)
+        if (level < 4 && !freeMode && ply + 1 === game.moves.length) finishPractice()
         else if (terminal(fenOf(next))) {
-          if (level >= 4) finishIncomplete()
-          else finishPractice('The line ends here.')
+          if (level >= 4 && !freeMode) finishIncomplete()
+          else finishPractice('The line ends here.', allMoves.slice(0, ply + 1))
         }
         setPly(ply + 1)
         if (
-          level >= 4 &&
+          usesExplorer &&
           ply + 1 === game.moves.length &&
           !terminal(fenOf(next)) &&
           fenOf(next).split(' ')[1] !== side
@@ -1356,8 +1660,8 @@ function OpeningBoard({
       } else {
         setAttempt('wrong')
         setConsecutiveErrors((count) => count + 1)
-        if (level < 4) {
-          setMissedPlies((missed) => (missed.includes(ply) ? missed : [...missed, ply]))
+        if (level < 4 || freeMode) {
+          if (!freeMode) setMissedPlies((missed) => (missed.includes(ply) ? missed : [...missed, ply]))
           setErrors((current) => [
             ...current,
             { ply, uci, san: sanOf(fen, uci), fenBefore: fen, fenAfter: fenOf(next), kind: 'Incorrect move' },
@@ -1368,7 +1672,7 @@ function OpeningBoard({
       return true
     }
 
-    if (level < 4) return false
+    if (level < 4 && !freeMode) return false
     const controller = new AbortController()
     analysisRequest.current?.abort()
     analysisRequest.current = controller
@@ -1386,7 +1690,19 @@ function OpeningBoard({
         const mover: (typeof game.moves)[number]['color'] = sideToMove
         const loss = openingMoveLoss(before.eval.cp, after.eval.cp, mover)
         const decision = openingMoveDecision(loss, before.line[0] === uci)
-        if (decision !== 'accept') {
+        const newMove: OpeningMove = {
+          ply: allMoves.length + 1,
+          color: mover,
+          number: Number(fen.split(' ')[5] ?? 1),
+          san: sanOf(fen, uci),
+          uci,
+          promotion: uci.length === 5,
+          fenBefore: fen,
+          fenAfter: nextFen,
+          clockMs: null,
+        }
+        let moveLabel: Label | undefined
+        if ((freeMode && showMoveBadges) || decision !== 'accept') {
           const previousMove = allMoves[ply - 1]
           const previous = previousMove
             ? {
@@ -1396,28 +1712,21 @@ function OpeningBoard({
             : undefined
           const book = await loadBook()
           if (controller.signal.aborted || analysisId.current !== id) return
-          const kind = openingAttemptLabel(
-            {
-              ply: ply + 1,
-              color: mover,
-              number: Number(fen.split(' ')[5] ?? 1),
-              san: sanOf(fen, uci),
-              uci,
-              promotion: uci.length === 5,
-              fenBefore: fen,
-              fenAfter: nextFen,
-              clockMs: null,
-            },
+          moveLabel = openingAttemptLabel(
+            newMove,
             before,
             after,
             book,
             settingsFor(prefs.preset, ENGINE_ID),
             previous,
           )
+        }
+        if (decision !== 'accept') {
+          const kind = moveLabel!
           setAttempt(decision === 'inaccuracy' ? 'inaccurate' : 'wrong')
           setConsecutiveErrors((count) => count + 1)
           setEngineHint(before.line[0])
-          setMissedPlies((missed) => (missed.includes(ply) ? missed : [...missed, ply]))
+          if (!freeMode) setMissedPlies((missed) => (missed.includes(ply) ? missed : [...missed, ply]))
           setErrors((current) => [
             ...current,
             {
@@ -1433,18 +1742,14 @@ function OpeningBoard({
           return
         }
 
-        const newMove: (typeof game.moves)[number] = {
-          ply: allMoves.length + 1,
-          color: mover,
-          number: Number(fen.split(' ')[5] ?? 1),
-          san: sanOf(fen, uci),
-          uci,
-          promotion: uci.length === 5,
-          fenBefore: fen,
-          fenAfter: nextFen,
-          clockMs: null,
-        }
         const completedMoves = [...allMoves, newMove]
+        const nextLabels = moveLabel
+          ? { ...moveLabelsRef.current, [newMove.ply]: moveLabel }
+          : moveLabelsRef.current
+        if (moveLabel) {
+          moveLabelsRef.current = nextLabels
+          setMoveLabels(nextLabels)
+        }
         setExtraMoves((current) => [...current, newMove])
         setExtraFens((current) => [...current, nextFen])
         setAttempt(null)
@@ -1452,9 +1757,14 @@ function OpeningBoard({
         setHintRevealed(false)
         setEngineHint(undefined)
         setPly(ply + 1)
-        if (extraPlayed + 1 >= extraRequired) finishPractice(undefined, completedMoves)
-        else if (terminal(nextFen)) finishIncomplete()
-        else void playExplorerMove(nextFen, completedMoves)
+        if (terminal(nextFen)) {
+          if (freeMode) finishPractice('The game ended.', completedMoves, false, nextLabels)
+          else finishIncomplete()
+        } else if (!freeMode && extraPlayed + 1 >= extraRequired) {
+          finishPractice(undefined, completedMoves)
+        } else {
+          void playExplorerMove(nextFen, completedMoves)
+        }
       } catch (error) {
         if (!controller.signal.aborted && analysisId.current === id) {
           setEngineError(error instanceof Error ? error.message : 'Stockfish could not evaluate this move.')
@@ -1473,17 +1783,16 @@ function OpeningBoard({
 
   const levelName = openingLevelName(level)
   const rating = level >= 4 ? ratingGroupForLevel(level as ExplorerLevel) : null
-  const ratingDescription =
-    rating === null
-      ? ''
-      : rating === 0
-        ? 'Lichess Rapid ratings 0–999.'
-        : rating === 2500
-          ? 'Lichess Rapid ratings 2500 and above.'
-          : `Lichess Rapid ratings ${rating}–${rating + (rating === 2200 ? 299 : 199)}.`
+  const ratingDescription = rating === null ? '' : `Lichess Rapid ratings ${openingRatingGroupName(rating)}.`
 
-  const startPractice = () => {
+  const resetPractice = () => {
+    analysisId.current++
+    analysisRequest.current?.abort()
+    analysisRequest.current = null
+    explorerRequest.current?.abort()
+    explorerRequest.current = null
     setPly(0)
+    setStartedFromVariation(false)
     setExtraMoves([])
     setExtraFens([])
     setPicked(null)
@@ -1495,11 +1804,45 @@ function OpeningBoard({
     setEngineHint(undefined)
     setMissedPlies([])
     setErrors([])
+    moveLabelsRef.current = {}
+    setMoveLabels({})
     setReview(null)
     setLichessError('')
     setEngineError('')
+    setEvaluating(false)
+    setEvaluatingBadge(false)
+    setFetchingExplorer(false)
+    setEngineFallback(false)
+    setEngineOpponent(false)
     setResult('')
+    setPhase('ready')
+  }
+
+  const startPractice = () => {
+    resetPractice()
     setPhase('playing')
+    if (usesExplorer && game.moves.length === 0 && side === 'b') {
+      void playExplorerMove(game.fens[0]!, [], false, true)
+    }
+  }
+
+  const startFromVariation = () => {
+    resetPractice()
+    setStartedFromVariation(true)
+    setPly(game.moves.length)
+    setPhase('playing')
+    const position = game.fens[game.moves.length]!
+    if (terminal(position)) {
+      if (freeMode) finishPractice('The line ends here.', game.moves, false, {}, true, [])
+      else finishIncomplete()
+    } else if (position.split(' ')[1] !== side) {
+      void playExplorerMove(position, game.moves, true, true)
+    }
+  }
+
+  const changeFreeMode = (enabled: boolean) => {
+    setFreeMode(enabled)
+    if (phase !== 'ready') resetPractice()
   }
 
   const connectLichess = () => {
@@ -1510,38 +1853,129 @@ function OpeningBoard({
       }),
     )
   }
-  const needsLichess = level >= 4 && !auth.token
+  const needsLichess = (freeMode || level >= 4) && !auth.token
 
   return (
     <>
-      <div className="learn-level" aria-label="Training level">
-        <div>
-          <strong
-            className={`pill learn-level-badge ${
-              level <= 4
-                ? 'beginner'
-                : level <= 7
-                  ? 'club'
-                  : level <= 10
-                    ? 'expert'
-                    : level === 11
-                      ? 'im'
-                      : 'gm'
-            }`}
-          >
-            {levelName}
-          </strong>
-          <span>
-            {level <= 3
-              ? ['View the line', 'Practice with arrows', 'Practice with piece hints', 'Play independently'][
-                  level
-                ]
-              : ratingDescription}
-          </span>
-        </div>
-        {savedLevel?.mastered && <span className="pill">Mastered</span>}
+      <div className="learn-level" aria-label={freeMode ? 'Free mode options' : 'Training level'}>
+        <label className="learn-switch learn-free-toggle">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={freeMode}
+            onChange={(event) => changeFreeMode(event.currentTarget.checked)}
+          />
+          <span>Free mode</span>
+        </label>
+        {freeMode ? (
+          <div className="learn-free-settings">
+            <fieldset className="learn-free-ratings">
+              <legend>Opponent response ratings</legend>
+              {OPENING_RATINGS.map((ratingGroup) => {
+                const checked = freeRatings.includes(ratingGroup)
+                return (
+                  <label key={ratingGroup}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setFreeRatings((current) => {
+                          return current.includes(ratingGroup)
+                            ? current.filter((rating) => rating !== ratingGroup)
+                            : [...current, ratingGroup].sort((a, b) => a - b)
+                        })
+                      }
+                    />
+                    <span>{openingRatingGroupName(ratingGroup)}</span>
+                  </label>
+                )
+              })}
+              {phase === 'playing' && freeRatings.length === 0 && (
+                <p className="muted learn-free-ratings-note">No ratings selected: using all rating levels</p>
+              )}
+            </fieldset>
+            <label className="learn-switch">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={showMoveBadges}
+                onChange={(event) => setShowMoveBadges(event.currentTarget.checked)}
+              />
+              <span>Show move badges during practice</span>
+            </label>
+            <label className="learn-switch">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={showEvaluationBar}
+                onChange={(event) => setShowEvaluationBar(event.currentTarget.checked)}
+              />
+              <span>Show evaluation bar</span>
+            </label>
+            <label className="learn-switch">
+              <input
+                type="checkbox"
+                role="switch"
+                checked={showBestMove}
+                onChange={(event) => setShowBestMove(event.currentTarget.checked)}
+              />
+              <span>Show best move</span>
+            </label>
+          </div>
+        ) : (
+          <>
+            <div>
+              <strong
+                className={`pill learn-level-badge ${
+                  level <= 4
+                    ? 'beginner'
+                    : level <= 7
+                      ? 'club'
+                      : level <= 10
+                        ? 'expert'
+                        : level === 11
+                          ? 'im'
+                          : 'gm'
+                }`}
+              >
+                {levelName}
+              </strong>
+              <span>
+                {level <= 3
+                  ? [
+                      'View the line',
+                      'Practice with arrows',
+                      'Practice with piece hints',
+                      'Play independently',
+                    ][level]
+                  : ratingDescription}
+              </span>
+            </div>
+            {savedLevel?.mastered && <span className="pill">Mastered</span>}
+            {level <= 4 && (
+              <label>
+                Training level{' '}
+                <select
+                  aria-label="Training level"
+                  value={level}
+                  disabled={levelError}
+                  onChange={(event) => {
+                    const nextLevel = Number(event.currentTarget.value) as TrainingLevel
+                    if (onLevelChange(line.id, side, nextLevel, false)) resetPractice()
+                  }}
+                >
+                  {([0, 1, 2, 3, 4] as const).map((option) => (
+                    <option key={option} value={option}>
+                      {openingLevelName(option)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </>
+        )}
       </div>
-      {level >= 4 && (
+      {(level >= 4 || freeMode) && (
         <div className="learn-lichess">
           {auth.error && <p role="alert">{auth.error}</p>}
           {lichessError && (
@@ -1552,6 +1986,12 @@ function OpeningBoard({
           {engineError && (
             <p className="error" role="alert">
               Stockfish could not evaluate the move: {engineError}
+            </p>
+          )}
+          {!!practiceBadges.error && (
+            <p className="error" role="alert">
+              Stockfish could not evaluate practice badges:{' '}
+              {practiceBadges.error instanceof Error ? practiceBadges.error.message : 'Unknown engine error.'}
             </p>
           )}
           {!auth.token && (
@@ -1573,90 +2013,138 @@ function OpeningBoard({
       )}
       {phase === 'result' && review ? (
         <OpeningTrainingReview
-          initialFen={game.fens[0]!}
-          moves={review.moves}
-          errors={review.errors}
+          initialFen={game.fens[startedFromVariation ? game.moves.length : 0]!}
+          moves={review.moves.slice(startedFromVariation ? game.moves.length : 0)}
+          errors={review.errors.map((error) => ({
+            ...error,
+            ply: error.ply - (startedFromVariation ? game.moves.length : 0),
+          }))}
           side={side}
+          showEvaluationBar={!freeMode || showEvaluationBar}
           variation={line.name}
           result={result}
-          nextLevel={levelName}
-          startDisabled={levelError}
+          moveLabels={review.moveLabels}
+          nextLevel={freeMode ? 'Free mode' : levelName}
+          startDisabled={!freeMode && levelError}
           needsLichess={needsLichess}
           onStart={needsLichess ? connectLichess : startPractice}
+          onStartFromVariation={
+            game.moves.length > 0 && (freeMode || level >= 4) && !needsLichess
+              ? startFromVariation
+              : undefined
+          }
         />
       ) : (
         <div className="stage train-stage">
           <section className="boardcol" aria-label="Opening board">
-            <div
-              className="board"
-              role="group"
-              aria-label={`Board, ${fen.split(' ')[1] === 'w' ? 'White' : 'Black'} to move`}
-            >
-              <div>
-                <VisibleChessboard
-                  active
-                  options={{
-                    position: fen,
-                    boardOrientation: side === 'w' ? 'white' : 'black',
-                    pieces: NAMED_PIECES,
-                    allowDragging: canPlay,
-                    dropSquareStyle: { boxShadow: 'none' },
-                    animationDurationInMs: reducedMotion() ? 0 : 160,
-                    lightSquareStyle: { backgroundColor: squares.light },
-                    darkSquareStyle: { backgroundColor: squares.dark },
-                    onPieceDrag: ({ piece, square }) =>
-                      setPicked(piece.pieceType[0] === side ? square : null),
-                    onPieceDragCancel: () => setPicked(null),
-                    onPieceDrop: ({ sourceSquare, targetSquare }) =>
-                      targetSquare !== null && tryMove(sourceSquare, targetSquare),
-                    onSquareClick: ({ piece, square }) => {
-                      if (!canPlay) return
-                      if (picked && dots.includes(square) && tryMove(picked, square)) return
-                      setPicked(piece?.pieceType[0] === side && square !== picked ? square : null)
-                    },
-                    arrows,
-                    squareRenderer: ({ piece, square, children }) => {
-                      const highlighted =
-                        last?.slice(0, 2) === square || last?.slice(2, 4) === square || picked === square
-                      const target = dots.includes(square)
-                      return (
-                        <div
-                          style={{
-                            width: '100%',
-                            height: '100%',
-                            position: 'relative',
-                            backgroundColor: highlighted
-                              ? isLight(square)
-                                ? squares.hlLight
-                                : squares.hlDark
-                              : undefined,
-                          }}
-                        >
-                          {children}
-                          {hint?.slice(0, 2) === square && level === 2 && !hintRevealed && (
-                            <span className="learn-piece-hint" aria-hidden="true" />
-                          )}
-                          {target && (
-                            <LegalMoveMarker
-                              capture={!!piece && piece.pieceType[0] !== side}
-                              hovered={false}
-                            />
-                          )}
-                          {wrong?.uci.slice(2, 4) === square && (
-                            <span className="wrong-move-marker" role="img" aria-label="Incorrect move">
-                              ×
-                            </span>
-                          )}
-                        </div>
-                      )
-                    },
-                  }}
+            <div className={freeMode && showEvaluationBar ? 'board-row' : undefined}>
+              {freeMode && showEvaluationBar && (
+                <EvalBar
+                  win={
+                    !evaluationPaused && evaluation.live && !evaluation.error
+                      ? winPercent(evaluation.live.eval.cp)
+                      : 50
+                  }
+                  evalLabel={
+                    evaluationPaused || evaluation.thinking
+                      ? '…'
+                      : evaluation.error
+                        ? 'unavailable'
+                        : evaluation.live
+                          ? evalText(evaluation.live.eval)
+                          : '…'
+                  }
+                  orientation={side === 'w' ? 'white' : 'black'}
                 />
+              )}
+              <div
+                className="board"
+                role="group"
+                aria-label={`Board, ${fen.split(' ')[1] === 'w' ? 'White' : 'Black'} to move`}
+              >
+                <div>
+                  <VisibleChessboard
+                    active
+                    options={{
+                      position: fen,
+                      boardOrientation: side === 'w' ? 'white' : 'black',
+                      pieces: NAMED_PIECES,
+                      allowDragging: canPlay,
+                      dropSquareStyle: { boxShadow: 'none' },
+                      animationDurationInMs: reducedMotion() ? 0 : 160,
+                      lightSquareStyle: { backgroundColor: squares.light },
+                      darkSquareStyle: { backgroundColor: squares.dark },
+                      onPieceDrag: ({ piece, square }) =>
+                        setPicked(piece.pieceType[0] === side ? square : null),
+                      onPieceDragCancel: () => setPicked(null),
+                      onPieceDrop: ({ sourceSquare, targetSquare }) =>
+                        targetSquare !== null && tryMove(sourceSquare, targetSquare),
+                      onSquareClick: ({ piece, square }) => {
+                        if (!canPlay) return
+                        if (picked && dots.includes(square) && tryMove(picked, square)) return
+                        setPicked(piece?.pieceType[0] === side && square !== picked ? square : null)
+                      },
+                      arrows,
+                      squareRenderer: ({ piece, square, children }) => {
+                        const highlighted =
+                          last?.slice(0, 2) === square || last?.slice(2, 4) === square || picked === square
+                        const target = dots.includes(square)
+                        return (
+                          <div
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              position: 'relative',
+                              backgroundColor: highlighted
+                                ? isLight(square)
+                                  ? squares.hlLight
+                                  : squares.hlDark
+                                : undefined,
+                            }}
+                          >
+                            {children}
+                            {hint?.slice(0, 2) === square && level === 2 && !hintRevealed && (
+                              <span className="learn-piece-hint" aria-hidden="true" />
+                            )}
+                            {target && (
+                              <LegalMoveMarker
+                                capture={!!piece && piece.pieceType[0] !== side}
+                                hovered={false}
+                              />
+                            )}
+                            {enginePlayedLast && last?.slice(2, 4) === square && <StockfishMoveBadge />}
+                            {pieceBadge && last?.slice(2, 4) === square && (
+                              <PieceMoveBadge label={pieceBadge} />
+                            )}
+                            {wrong?.uci.slice(2, 4) === square && !pieceBadge && (
+                              <span className="wrong-move-marker" role="img" aria-label="Incorrect move">
+                                ×
+                              </span>
+                            )}
+                          </div>
+                        )
+                      },
+                    }}
+                  />
+                </div>
               </div>
             </div>
+            {engineOpponent && phase === 'playing' && (
+              <p className="muted" role="status">
+                You are now playing against Stockfish.
+              </p>
+            )}
+            {freeMode && (showEvaluationBar || (showBestMove && !variationMove)) && !!evaluation.error && (
+              <p className="error" role="alert">
+                {showBestMove && !variationMove
+                  ? 'Stockfish could not find the best move: '
+                  : 'Stockfish could not evaluate this position: '}
+                {evaluation.error instanceof Error ? evaluation.error.message : 'Unknown engine error.'}
+              </p>
+            )}
           </section>
           <div className="stage-side train-panel">
-            {level === 0 ? (
+            {level === 0 && !freeMode ? (
               <>
                 <h3>View the line</h3>
                 <p className="muted">
@@ -1702,23 +2190,27 @@ function OpeningBoard({
                   <p role="status">
                     {evaluating
                       ? 'Stockfish is evaluating your move…'
-                      : fetchingExplorer
-                        ? engineFallback
-                          ? 'No rapid games in this rating group; Stockfish is choosing a move…'
-                          : 'Looking up a Lichess reply…'
-                        : wrong
-                          ? attempt === 'inaccurate'
-                            ? 'Inaccuracy. Taking your move back…'
-                            : 'Incorrect move. Taking it back…'
-                          : opponentTurn
-                            ? 'Opponent plays…'
-                            : attempt === 'wrong'
-                              ? level >= 4 && ply >= game.moves.length
-                                ? 'Stockfish rejected that move. Try again.'
-                                : 'Incorrect move. Try again.'
-                              : attempt === 'inaccurate'
-                                ? 'Inaccuracy taken back. Try again; your level will drop after this run.'
-                                : 'Your move.'}
+                      : evaluatingBadge || practiceBadges.loading
+                        ? 'Stockfish is evaluating the response badge…'
+                        : fetchingExplorer
+                          ? engineFallback
+                            ? 'No rapid games in these rating groups; Stockfish is choosing a move…'
+                            : 'Looking up a Lichess reply…'
+                          : wrong
+                            ? attempt === 'inaccurate'
+                              ? 'Inaccuracy. Taking your move back…'
+                              : 'Incorrect move. Taking it back…'
+                            : opponentTurn
+                              ? 'Opponent plays…'
+                              : attempt === 'wrong'
+                                ? level >= 4 && ply >= game.moves.length
+                                  ? 'Stockfish rejected that move. Try again.'
+                                  : 'Incorrect move. Try again.'
+                                : attempt === 'inaccurate'
+                                  ? freeMode
+                                    ? 'Inaccuracy taken back. Try again.'
+                                    : 'Inaccuracy taken back. Try again; your level will drop after this run.'
+                                  : 'Your move.'}
                   </p>
                 )}
                 {hint && (
@@ -1728,44 +2220,52 @@ function OpeningBoard({
                       : `Hint: move the piece on ${hint.slice(0, 2)}.`}
                   </p>
                 )}
-                {level >= 4 ? (
-                  <>
-                    {ply >= game.moves.length ? (
-                      <>
-                        <p className="muted">Variation complete ✓</p>
+                {!freeMode &&
+                  (level >= 4 ? (
+                    <>
+                      {ply >= game.moves.length ? (
+                        <>
+                          <p className="muted">Variation complete ✓</p>
+                          <div>
+                            <p className="muted">
+                              After the variation: {extraPlayed} of {extraRequired} good moves
+                            </p>
+                            <progress
+                              max={extraRequired}
+                              value={extraPlayed}
+                              aria-label="Progress after the variation"
+                            />
+                          </div>
+                        </>
+                      ) : (
                         <div>
                           <p className="muted">
-                            After the variation: {extraPlayed} of {extraRequired} good moves
+                            Variation: {ply} of {game.moves.length} moves played
                           </p>
-                          <progress
-                            max={extraRequired}
-                            value={extraPlayed}
-                            aria-label="Progress after the variation"
-                          />
+                          <progress max={game.moves.length} value={ply} aria-label="Variation progress" />
                         </div>
-                      </>
-                    ) : (
-                      <div>
-                        <p className="muted">
-                          Variation: {ply} of {game.moves.length} moves played
-                        </p>
-                        <progress max={game.moves.length} value={ply} aria-label="Variation progress" />
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <p className="muted">
-                      {ply} of {allMoves.length} moves played
-                    </p>
-                    <progress max={allMoves.length || 1} value={ply} aria-label="Practice progress" />
-                  </>
-                )}
-                {total === 0 && (
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p className="muted">
+                        {ply} of {allMoves.length} moves played
+                      </p>
+                      <progress max={allMoves.length || 1} value={ply} aria-label="Practice progress" />
+                    </>
+                  ))}
+                {total === 0 && !freeMode && (
                   <p role="status">
                     This line has no moves for {side === 'w' ? 'White' : 'Black'}. Choose another side or
                     line.
                   </p>
+                )}
+                {(freeMode || level >= 4) && phase === 'playing' && practiceMoveEntries.length > 0 && (
+                  <OpeningTrainingMoveTable
+                    entries={practiceMoveEntries}
+                    showMoveBadges={freeMode && showMoveBadges}
+                    currentEntryId={practiceMoveEntries.filter((entry) => !entry.mistake).at(-1)?.id}
+                  />
                 )}
                 {phase === 'playing' && consecutiveErrors >= 2 && (
                   <button
@@ -1784,17 +2284,40 @@ function OpeningBoard({
             )}
             {phase === 'result' && <p role="status">{result}</p>}
             {phase !== 'playing' ? (
+              <div className="learn-actions">
+                <button
+                  type="button"
+                  className="cta"
+                  disabled={!freeMode && (levelError || (level > 0 && total === 0))}
+                  onClick={needsLichess ? connectLichess : startPractice}
+                >
+                  {needsLichess
+                    ? 'Connect Lichess to continue'
+                    : freeMode
+                      ? 'Start Free mode'
+                      : level === 0
+                        ? 'Start playback'
+                        : `Start ${levelName}`}
+                </button>
+                {game.moves.length > 0 && (freeMode || level >= 4) && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={needsLichess || (!freeMode && levelError)}
+                    onClick={startFromVariation}
+                  >
+                    Start from variation
+                  </button>
+                )}
+              </div>
+            ) : freeMode ? (
               <button
                 type="button"
-                className="cta"
-                disabled={levelError || (level > 0 && total === 0)}
-                onClick={needsLichess ? connectLichess : startPractice}
+                className="secondary"
+                disabled={!!wrong || evaluating || evaluatingBadge || fetchingExplorer}
+                onClick={() => finishPractice('Free practice stopped.', allMoves.slice(0, ply))}
               >
-                {needsLichess
-                  ? 'Connect Lichess to continue'
-                  : level === 0
-                    ? 'Start playback'
-                    : `Start ${levelName}`}
+                Finish free practice
               </button>
             ) : level > 0 && consecutiveErrors >= 3 ? (
               <button
@@ -1806,57 +2329,33 @@ function OpeningBoard({
                 Give up
               </button>
             ) : level > 0 ? (
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => {
-                  analysisRequest.current?.abort()
-                  analysisId.current++
-                  explorerRequest.current?.abort()
-                  explorerRequest.current = null
-                  setPly(0)
-                  setExtraMoves([])
-                  setExtraFens([])
-                  setPicked(null)
-                  setWrong(null)
-                  setPendingMove(null)
-                  setAttempt(null)
-                  setConsecutiveErrors(0)
-                  setHintRevealed(false)
-                  setEngineHint(undefined)
-                  setMissedPlies([])
-                  setErrors([])
-                  setReview(null)
-                  setEvaluating(false)
-                  setFetchingExplorer(false)
-                  setEngineFallback(false)
-                  setPhase('ready')
-                }}
-              >
+              <button type="button" className="secondary" onClick={resetPractice}>
                 Restart
               </button>
             ) : null}
           </div>
         </div>
       )}
-      <section className="learn-statistics" aria-label="Training statistics">
-        <h3>Training statistics</h3>
-        <p className="muted">For this variation and side, since statistics tracking began.</p>
-        <div className="tiles learn-stat-tiles">
-          <div className="tile">
-            <span className="tile-label">Highest level reached</span>
-            <b className="tile-num">{openingLevelName(savedLevel?.stats?.highestLevel ?? level)}</b>
+      {!freeMode && !freePracticeOnly && (
+        <section className="learn-statistics" aria-label="Training statistics">
+          <h3>Training statistics</h3>
+          <p className="muted">For this variation and side, since statistics tracking began.</p>
+          <div className="tiles learn-stat-tiles">
+            <div className="tile">
+              <span className="tile-label">Highest level reached</span>
+              <b className="tile-num">{openingLevelName(savedLevel?.stats?.highestLevel ?? level)}</b>
+            </div>
+            <div className="tile">
+              <span className="tile-label">Completed attempts</span>
+              <b className="tile-num">{savedLevel?.stats?.attempts ?? 0}</b>
+            </div>
+            <div className="tile">
+              <span className="tile-label">Errors</span>
+              <b className="tile-num">{savedLevel?.stats?.errors ?? 0}</b>
+            </div>
           </div>
-          <div className="tile">
-            <span className="tile-label">Completed attempts</span>
-            <b className="tile-num">{savedLevel?.stats?.attempts ?? 0}</b>
-          </div>
-          <div className="tile">
-            <span className="tile-label">Errors</span>
-            <b className="tile-num">{savedLevel?.stats?.errors ?? 0}</b>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
       {auth.token && (
         <div className="learn-lichess learn-lichess-session">
           <button

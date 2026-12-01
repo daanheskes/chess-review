@@ -188,6 +188,18 @@ correct variation moves remain visible. After the variation, the user must play 
 at level 4, increasing by one per level to 10 at GM. A position without Explorer
 continuations or an early game end cannot complete a level.
 
+The training level selector is available only at levels 0–4 and allows switching between them;
+higher levels must be earned through play. Level 4 and free mode can also start directly at the end
+of the selected variation; the opponent replies first when the resulting position is their turn.
+Skipped variation moves are not shown in the practice move list or review and do not count as
+practiced moves.
+
+Free mode keeps the selected opponent rating groups between attempts. An empty selection uses all
+groups without selecting them in the interface, and this is explained while practice is active.
+When practicing as Black from the starting position, the Explorer supplies White's first move.
+With Show best move enabled, the next fixed variation move is shown in blue; after the variation,
+the Stockfish best move is shown in green.
+
 Moves appear immediately while Stockfish evaluates them. When Stockfish rejects a move, an error
 marker is shown for 300 ms before the move is taken back; mistakes in the fixed line remain visible
 for one second. Fixed and Explorer replies wait at least 650 ms.
