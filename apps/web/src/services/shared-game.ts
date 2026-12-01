@@ -1,3 +1,5 @@
+import { PRESETS, type PresetName, type Review } from '@chessreview/core'
+import type { ReviewShare } from '../App'
 import { ChessComError, fetchMonth } from './chesscom'
 import { LichessError } from './lichess'
 
@@ -15,6 +17,28 @@ export function gameIdFromUrl(platform: ReviewPlatform, value: string): string |
   } catch {
     return null
   }
+}
+
+export function shareForReview(
+  review: Pick<Review, 'headers' | 'settings'>,
+  player: string | null,
+): ReviewShare | null {
+  const { headers, settings } = review
+  const chesscomGame =
+    gameIdFromUrl('chesscom', headers.Link ?? '') ?? gameIdFromUrl('chesscom', headers.Site ?? '')
+  const lichessGame =
+    gameIdFromUrl('lichess', headers.Site ?? '') ?? gameIdFromUrl('lichess', headers.Link ?? '')
+  const depth = (Object.keys(PRESETS) as PresetName[]).find(
+    (name) => PRESETS[name].depth === settings.depth && PRESETS[name].nodes === settings.nodes,
+  )
+  if (!depth) return null
+  if (chesscomGame) {
+    const date = (headers.EndDate ?? headers.Date)?.match(/^(\d{4})[.-](0[1-9]|1[0-2])/)
+    if (!player || !date) return null
+    return { platform: 'chesscom', game: chesscomGame, depth, month: `${date[1]}/${date[2]}` }
+  }
+  if (lichessGame) return { platform: 'lichess', game: lichessGame, depth }
+  return null
 }
 
 export async function fetchSharedGame(

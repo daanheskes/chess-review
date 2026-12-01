@@ -2,14 +2,13 @@ import {
   chronological,
   insights,
   playersIn,
-  PRESETS,
   type GameFacts,
   type Insights as Stats,
   type Phase,
-  type PresetName,
   type Tally,
 } from '@chessreview/core'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { reviewHash } from './App'
 import { AppHeader } from './AppHeader'
 import { useAsync } from './hooks'
 import { factsFor, tacticName } from './insight-facts'
@@ -17,7 +16,8 @@ import { INSIGHT_ROW_LIMIT, visibleInsightRows } from './insight-rows'
 import { ERRORS, META } from './labels'
 import { openingGroups, openingSlug } from './opening-lines'
 import { rememberedPlayer } from './prefs'
-import { gameIdFromUrl, getReviewService, type ReviewPlatform, type StoredReview } from './services'
+import { getReviewService, type StoredReview } from './services'
+import { shareForReview } from './services/shared-game'
 
 const PHASE_NAMES: Record<Phase, string> = {
   opening: 'Opening',
@@ -686,36 +686,7 @@ function reviewHref(
   stored: StoredReview | undefined,
   initialPly?: number,
 ) {
-  const query = new URLSearchParams()
-  if (player) query.set('u', player)
-  const share = stored ? shareForReview(stored, player) : null
-  if (share) {
-    query.set('platform', share.platform)
-    query.set('depth', share.depth)
-    query.set('game', share.game)
-    if (share.month) query.set('month', share.month)
-  }
-  if (initialPly && Number.isSafeInteger(initialPly)) query.set('ply', String(initialPly))
-  return `#/review/${id}${query.size ? `?${query}` : ''}`
-}
-
-function shareForReview(stored: StoredReview, player: string | null) {
-  const { review } = stored
-  const site = review.headers.Site ?? ''
-  const lichessGame = gameIdFromUrl('lichess', site)
-  const chesscomGame = gameIdFromUrl('chesscom', site)
-  const platform: ReviewPlatform | null = lichessGame ? 'lichess' : chesscomGame ? 'chesscom' : null
-  const game = platform === 'lichess' ? lichessGame : platform === 'chesscom' ? chesscomGame : null
-  const depth = (Object.keys(PRESETS) as PresetName[]).find(
-    (name) => PRESETS[name].depth === review.settings.depth && PRESETS[name].nodes === review.settings.nodes,
-  )
-  if (!platform || !game || !depth) return null
-  if (platform === 'chesscom') {
-    const date = review.headers.Date?.match(/^(\d{4})[.-](0[1-9]|1[0-2])/)
-    if (!player || !date) return null
-    return { platform, game, depth, month: `${date[1]}/${date[2]}` }
-  }
-  return { platform, game, depth }
+  return reviewHash(id, player, stored ? shareForReview(stored.review, player) : null, initialPly)
 }
 
 function resultName(result: GameFacts['result']) {

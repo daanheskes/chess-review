@@ -1,11 +1,42 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fetchSharedGame, gameIdFromUrl } from '../src/services/shared-game'
+import { parseGame, settingsFor } from '@chessreview/core'
+import { fetchSharedGame, gameIdFromUrl, shareForReview } from '../src/services/shared-game'
 
 describe('shared game links', () => {
   it('extracts provider game ids only from supported game URLs', () => {
     expect(gameIdFromUrl('chesscom', 'https://www.chess.com/game/live/123456')).toBe('123456')
     expect(gameIdFromUrl('lichess', 'https://lichess.org/AbCd1234')).toBe('AbCd1234')
     expect(gameIdFromUrl('lichess', 'https://example.org/AbCd1234')).toBeNull()
+  })
+
+  it('uses the chess.com Link header and the ending month for a stored game', () => {
+    const game = parseGame(
+      '[Site "Chess.com"]\n[Date "2026.11.30"]\n[EndDate "2026.12.01"]\n[Link "https://www.chess.com/game/live/188450695232"]\n\n1. e4 e5 *',
+    )
+    expect(
+      shareForReview({ headers: game.headers, settings: settingsFor('quick', 'engine') }, 'siggyman54'),
+    ).toEqual({
+      platform: 'chesscom',
+      game: '188450695232',
+      depth: 'quick',
+      month: '2026/12',
+    })
+  })
+
+  it('keeps Lichess Site links and does not invent sharing data for unsupported games', () => {
+    const settings = settingsFor('standard', 'engine')
+    expect(shareForReview({ headers: { Site: 'https://lichess.org/AbCd1234' }, settings }, null)).toEqual({
+      platform: 'lichess',
+      game: 'AbCd1234',
+      depth: 'standard',
+    })
+    expect(shareForReview({ headers: { Site: 'Chess.com' }, settings }, 'Player')).toBeNull()
+    expect(
+      shareForReview(
+        { headers: { Link: 'https://www.chess.com/game/live/123456', Date: '2026.12.01' }, settings },
+        null,
+      ),
+    ).toBeNull()
   })
 
   it('loads a chess.com game from the specified player archive month', async () => {

@@ -1,4 +1,12 @@
-import { PRESETS, loadBook, settingsFor, winPercent, type Label, type PresetName } from '@chessreview/core'
+import {
+  PRESETS,
+  checkStatus,
+  loadBook,
+  settingsFor,
+  winPercent,
+  type Label,
+  type PresetName,
+} from '@chessreview/core'
 import { useEffect, useMemo, useState } from 'react'
 import { EvalBar } from './EvalBar'
 import { explore, fenOf, play, stepTo, targets, type Exploration } from './explore'
@@ -6,7 +14,7 @@ import { ExplorePanel } from './ExplorePanel'
 import { useAsync, useLiveEval } from './hooks'
 import { IconButton } from './icons'
 import { evalText, META } from './labels'
-import { LegalMoveMarker } from './LegalMoveMarker'
+import { LegalMoveMarker, SQUARE_MARK_COLOR } from './LegalMoveMarker'
 import { type openingGame } from './opening-lines'
 import { openingAttemptLabel } from './opening-training'
 import { BOARDS, usePrefs } from './prefs'
@@ -237,7 +245,6 @@ export function OpeningTrainingReview({
   errors,
   moveLabels,
   side,
-  showEvaluationBar,
   variation,
   result,
   nextLevel,
@@ -251,7 +258,6 @@ export function OpeningTrainingReview({
   errors: OpeningAttemptError[]
   moveLabels: Array<{ ply: number; label: Label }>
   side: 'w' | 'b'
-  showEvaluationBar: boolean
   variation: string
   result: string
   nextLevel: string
@@ -338,8 +344,10 @@ export function OpeningTrainingReview({
   const [flipped, setFlipped] = useState(side === 'b')
   const [exploring, setExploring] = useState<Exploration | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
+  const [marked, setMarked] = useState<{ fen: string; squares: string[] } | null>(null)
   const step = steps[index]!
   const fen = exploring ? fenOf(exploring) : step.fen
+  const positionCheck = checkStatus(fen)
   const turn = fen.split(' ')[1]
   const { live, thinking, error } = useLiveEval(fen)
   const squares = BOARDS[board]
@@ -396,14 +404,12 @@ export function OpeningTrainingReview({
   return (
     <div className="stage train-stage">
       <section className="boardcol" aria-label="Opening board">
-        <div className={showEvaluationBar ? 'board-row' : undefined}>
-          {showEvaluationBar && (
-            <EvalBar
-              win={live && !error ? winPercent(live.eval.cp) : 50}
-              evalLabel={thinking ? '…' : error ? 'unavailable' : live ? evalText(live.eval) : '…'}
-              orientation={flipped ? 'black' : 'white'}
-            />
-          )}
+        <div className="board-row">
+          <EvalBar
+            win={live && !error ? winPercent(live.eval.cp) : 50}
+            evalLabel={thinking ? '…' : error ? 'unavailable' : live ? evalText(live.eval) : '…'}
+            orientation={flipped ? 'black' : 'white'}
+          />
           <div
             className="board"
             role="group"
@@ -426,43 +432,72 @@ export function OpeningTrainingReview({
                     if (picked && dots.includes(square) && tryMove(picked, square)) return
                     setPicked(piece?.pieceType[0] === turn && square !== picked ? square : null)
                   },
+                  onSquareRightClick: ({ square }) => {
+                    setMarked((current) => {
+                      const markedSquares = current?.fen === fen ? current.squares : []
+                      return {
+                        fen,
+                        squares: markedSquares.includes(square)
+                          ? markedSquares.filter((s) => s !== square)
+                          : [...markedSquares, square],
+                      }
+                    })
+                  },
+                  allowDrawingArrows: true,
+                  clearArrowsOnClick: true,
+                  clearArrowsOnPositionChange: true,
                   animationDurationInMs: reducedMotion() ? 0 : 160,
                   lightSquareStyle: { backgroundColor: squares.light },
                   darkSquareStyle: { backgroundColor: squares.dark },
                   arrows,
-                  squareRenderer: ({ piece, square, children }) => (
-                    <div
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        position: 'relative',
-                        backgroundColor:
-                          last?.slice(0, 2) === square || last?.slice(2, 4) === square || picked === square
-                            ? isLight(square)
-                              ? squares.hlLight
-                              : squares.hlDark
-                            : undefined,
-                      }}
-                    >
-                      {children}
-                      {dots.includes(square) && (
-                        <LegalMoveMarker capture={!!piece && piece.pieceType[0] !== turn} hovered={false} />
-                      )}
-                      {!exploring && step.engine && step.uci?.slice(2, 4) === square && (
-                        <StockfishMoveBadge />
-                      )}
-                      {!exploring && !step.engine && step.quality && step.uci?.slice(2, 4) === square && (
-                        <PieceMoveBadge label={step.quality} />
-                      )}
-                      {!exploring &&
-                        step.error?.kind === 'Incorrect move' &&
-                        step.uci?.slice(2, 4) === square && (
-                          <span className="wrong-move-marker" role="img" aria-label="Incorrect move">
-                            ×
+                  squareRenderer: ({ piece, square, children }) => {
+                    const mark = marked?.fen === fen && marked.squares.includes(square)
+                    const kingCheck =
+                      piece?.pieceType[1] === 'K' && piece.pieceType[0] === turn ? positionCheck : null
+                    return (
+                      <div
+                        data-mark={mark || undefined}
+                        data-king-check={kingCheck ?? undefined}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          position: 'relative',
+                          backgroundColor: mark
+                            ? SQUARE_MARK_COLOR
+                            : last?.slice(0, 2) === square ||
+                                last?.slice(2, 4) === square ||
+                                picked === square
+                              ? isLight(square)
+                                ? squares.hlLight
+                                : squares.hlDark
+                              : undefined,
+                        }}
+                      >
+                        {children}
+                        {kingCheck === 'mate' && (
+                          <span className="checkmate-marker" role="img" aria-label="Checkmate">
+                            #
                           </span>
                         )}
-                    </div>
-                  ),
+                        {dots.includes(square) && (
+                          <LegalMoveMarker capture={!!piece && piece.pieceType[0] !== turn} hovered={false} />
+                        )}
+                        {!exploring && step.engine && step.uci?.slice(2, 4) === square && (
+                          <StockfishMoveBadge />
+                        )}
+                        {!exploring && !step.engine && step.quality && step.uci?.slice(2, 4) === square && (
+                          <PieceMoveBadge label={step.quality} />
+                        )}
+                        {!exploring &&
+                          step.error?.kind === 'Incorrect move' &&
+                          step.uci?.slice(2, 4) === square && (
+                            <span className="wrong-move-marker" role="img" aria-label="Incorrect move">
+                              ×
+                            </span>
+                          )}
+                      </div>
+                    )
+                  },
                 }}
               />
             </div>

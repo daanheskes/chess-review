@@ -488,6 +488,27 @@ export function openingGame(line: OpeningLine) {
   return parseGame(line.pgn)
 }
 
+const openingMoveSequences = openingLines.map((line) => ({
+  line,
+  moves: line.pgn.split(/\s+/).filter((token) => !/^\d+\.(?:\.\.)?$/.test(token)),
+}))
+
+export function findOpeningVariation(moves: readonly { san: string }[]): OpeningLine | undefined {
+  let match: OpeningLine | undefined
+  let matchLength = 0
+  for (const candidate of openingMoveSequences) {
+    if (
+      candidate.moves.length > matchLength &&
+      candidate.moves.length <= moves.length &&
+      candidate.moves.every((san, index) => san === moves[index]!.san)
+    ) {
+      match = candidate.line
+      matchLength = candidate.moves.length
+    }
+  }
+  return match
+}
+
 function openingPieceCandidates(name: string): OpeningLine[] {
   const group = openingGroups.find((item) => item.name === name)
   if (!group) throw new Error(`Opening not found: ${name}`)

@@ -5,6 +5,7 @@ import {
   displayOpeningLines,
   firstOpeningPiece,
   firstOpeningPieceExample,
+  findOpeningVariation,
   groupLinesByName,
   openingGame,
   openingGroups,
@@ -79,6 +80,12 @@ describe('curated opening lines', () => {
     expect(group.displayLines.map((line) => line.name)).toContain('Ponziani Opening: Réti Variation')
     expect(group.displayLines.some((line) => line.pgn === '1. e4 e5 2. Nf3 Nc6 3. c3 Nf6')).toBe(false)
     expect(group.lines.some((line) => line.pgn === '1. e4 e5 2. Nf3 Nc6 3. c3 Nf6')).toBe(true)
+  })
+
+  it('finds the most specific opening variation from played moves', () => {
+    const line = openingLines.find((candidate) => candidate.name === 'Scotch Game: Sea-Cadet Mate')!
+    expect(findOpeningVariation(openingGame(line).moves)?.name).toBe(line.name)
+    expect(findOpeningVariation([])).toBeUndefined()
   })
 
   it('keeps every recommendation playable, sufficiently long and in its opening family', () => {

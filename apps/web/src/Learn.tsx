@@ -1,11 +1,20 @@
-import { PRESETS, loadBook, sanOf, settingsFor, terminal, winPercent, type Label } from '@chessreview/core'
+import {
+  PRESETS,
+  checkStatus,
+  loadBook,
+  sanOf,
+  settingsFor,
+  terminal,
+  winPercent,
+  type Label,
+} from '@chessreview/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './AppHeader'
 import { EvalBar } from './EvalBar'
 import { explore, fenOf, play, targets } from './explore'
 import { useAsync, useLiveEval } from './hooks'
 import { evalText } from './labels'
-import { LegalMoveMarker } from './LegalMoveMarker'
+import { LegalMoveMarker, SQUARE_MARK_COLOR } from './LegalMoveMarker'
 import {
   OpeningTrainingMoveTable,
   OpeningTrainingReview,
@@ -19,6 +28,7 @@ import {
   curatedOpeningDescriptions,
   curatedOpeningIds,
   firstOpeningPiece,
+  findOpeningVariation,
   groupLinesByName,
   openingGame,
   openingGroups,
@@ -32,6 +42,11 @@ import {
   type OpeningLine,
 } from './opening-lines'
 import { isLight, NAMED_PIECES, PIECE_NAMES, reducedMotion, VisibleChessboard } from './pieces'
+import {
+  readOpeningFreeSettings,
+  writeOpeningFreeSettings,
+  type OpeningFreeSettings,
+} from './opening-free-settings'
 import { BOARDS, usePrefs } from './prefs'
 import {
   advanceOpeningLevel,
@@ -1360,11 +1375,12 @@ function OpeningBoard({
   const prefs = usePrefs()
   const squares = BOARDS[prefs.board]
   const level = savedLevel?.level ?? (freePracticeOnly ? 4 : 0)
-  const [freeMode, setFreeMode] = useState(freePracticeOnly)
-  const [freeRatings, setFreeRatings] = useState<number[]>([])
-  const [showMoveBadges, setShowMoveBadges] = useState(false)
-  const [showEvaluationBar, setShowEvaluationBar] = useState(false)
-  const [showBestMove, setShowBestMove] = useState(false)
+  const [freeSettings, setFreeSettings] = useState(() => {
+    const saved = readOpeningFreeSettings()
+    return freePracticeOnly ? { ...saved, freeMode: true } : saved
+  })
+  const { freeRatings, showMoveBadges, showEvaluationBar, showBestMove } = freeSettings
+  const freeMode = freeSettings.freeMode
   const [startedFromVariation, setStartedFromVariation] = useState(false)
   const [engineFallback, setEngineFallback] = useState(false)
   const [engineOpponent, setEngineOpponent] = useState(false)
@@ -1372,6 +1388,7 @@ function OpeningBoard({
   const [result, setResult] = useState('')
   const [ply, setPly] = useState(0)
   const [picked, setPicked] = useState<string | null>(null)
+  const [marked, setMarked] = useState<{ fen: string; squares: string[] } | null>(null)
   const [wrong, setWrong] = useState<{ fen: string; uci: string; delay: number } | null>(null)
   const [pendingMove, setPendingMove] = useState<{ fen: string; uci: string } | null>(null)
   const [attempt, setAttempt] = useState<'wrong' | 'inaccurate' | null>(null)
@@ -1387,6 +1404,7 @@ function OpeningBoard({
     moves: OpeningMove[]
     errors: OpeningAttemptError[]
     moveLabels: Array<{ ply: number; label: Label }>
+    variation: string
   } | null>(null)
   const [auth, setAuth] = useState(() => {
     try {
@@ -1465,16 +1483,14 @@ function OpeningBoard({
   const extraPlayed = extraMoves.filter((move) => move.color === side).length
   const extraRequired = level >= 4 ? requiredOpeningMoves(level as ExplorerLevel) : 0
   const fen = wrong?.fen ?? pendingMove?.fen ?? allFens[ply]!
+  const positionCheck = checkStatus(fen)
   const evaluationPaused = !!wrong || !!pendingMove || evaluating || evaluatingBadge || fetchingExplorer
   const variationMove = freeMode ? game.moves[ply]?.uci : undefined
-  const evaluation = useLiveEval(
-    freeMode &&
-      (showEvaluationBar || (showBestMove && !variationMove)) &&
-      phase !== 'result' &&
-      !evaluationPaused
-      ? fen
-      : null,
-  )
+  const showBoardEvaluation = (phase === 'result' && !review) || (freeMode && showEvaluationBar)
+  const evaluationEnabled =
+    (phase === 'result' && !review) ||
+    (freeMode && phase !== 'result' && (showEvaluationBar || (showBestMove && !variationMove)))
+  const evaluation = useLiveEval(evaluationEnabled && !evaluationPaused ? fen : null)
   const sideToMove = fen.split(' ')[1] === 'b' ? 'b' : 'w'
   const finished = !freeMode && level < 4 && ply >= allMoves.length
   const usesExplorer = freeMode || level >= 4
@@ -1567,6 +1583,7 @@ function OpeningBoard({
         moves: completedMoves,
         errors: completedErrors,
         moveLabels: Object.entries(labels).map(([ply, label]) => ({ ply: Number(ply), label })),
+        variation: freePracticeOnly ? (findOpeningVariation(completedMoves)?.name ?? line.name) : line.name,
       })
       setPhase('result')
     },
@@ -1574,8 +1591,10 @@ function OpeningBoard({
       allMoves,
       errors,
       freeMode,
+      freePracticeOnly,
       level,
       line.id,
+      line.name,
       missedPlies,
       onComplete,
       onLevelChange,
@@ -1987,6 +2006,7 @@ function OpeningBoard({
     setExtraMoves([])
     setExtraFens([])
     setPicked(null)
+    setMarked(null)
     setWrong(null)
     setPendingMove(null)
     setAttempt(null)
@@ -2031,8 +2051,14 @@ function OpeningBoard({
     }
   }
 
+  const updateFreeSettings = (patch: Partial<OpeningFreeSettings>) => {
+    const next = { ...freeSettings, ...patch }
+    setFreeSettings(next)
+    writeOpeningFreeSettings(next)
+  }
+
   const changeFreeMode = (enabled: boolean) => {
-    setFreeMode(enabled)
+    updateFreeSettings({ freeMode: enabled })
     if (phase !== 'ready') resetPractice()
   }
 
@@ -2070,10 +2096,10 @@ function OpeningBoard({
                       type="checkbox"
                       checked={checked}
                       onChange={() =>
-                        setFreeRatings((current) => {
-                          return current.includes(ratingGroup)
-                            ? current.filter((rating) => rating !== ratingGroup)
-                            : [...current, ratingGroup].sort((a, b) => a - b)
+                        updateFreeSettings({
+                          freeRatings: freeRatings.includes(ratingGroup)
+                            ? freeRatings.filter((rating) => rating !== ratingGroup)
+                            : [...freeRatings, ratingGroup].sort((a, b) => a - b),
                         })
                       }
                     />
@@ -2090,7 +2116,7 @@ function OpeningBoard({
                 type="checkbox"
                 role="switch"
                 checked={showMoveBadges}
-                onChange={(event) => setShowMoveBadges(event.currentTarget.checked)}
+                onChange={(event) => updateFreeSettings({ showMoveBadges: event.currentTarget.checked })}
               />
               <span>Show move badges during practice</span>
             </label>
@@ -2099,16 +2125,18 @@ function OpeningBoard({
                 type="checkbox"
                 role="switch"
                 checked={showEvaluationBar}
-                onChange={(event) => setShowEvaluationBar(event.currentTarget.checked)}
+                onChange={(event) =>
+                  updateFreeSettings({ showEvaluationBar: event.currentTarget.checked })
+                }
               />
-              <span>Show evaluation bar</span>
+              <span>Show evaluation bar during practice</span>
             </label>
             <label className="learn-switch">
               <input
                 type="checkbox"
                 role="switch"
                 checked={showBestMove}
-                onChange={(event) => setShowBestMove(event.currentTarget.checked)}
+                onChange={(event) => updateFreeSettings({ showBestMove: event.currentTarget.checked })}
               />
               <span>Show best move</span>
             </label>
@@ -2211,8 +2239,7 @@ function OpeningBoard({
             ply: error.ply - (startedFromVariation ? game.moves.length : 0),
           }))}
           side={side}
-          showEvaluationBar={!freeMode || showEvaluationBar}
-          variation={line.name}
+          variation={review.variation}
           result={result}
           moveLabels={review.moveLabels}
           nextLevel={freeMode ? 'Free mode' : levelName}
@@ -2228,8 +2255,8 @@ function OpeningBoard({
       ) : (
         <div className="stage train-stage">
           <section className="boardcol" aria-label="Opening board">
-            <div className={freeMode && showEvaluationBar ? 'board-row' : undefined}>
-              {freeMode && showEvaluationBar && (
+            <div className={showBoardEvaluation ? 'board-row' : undefined}>
+              {showBoardEvaluation && (
                 <EvalBar
                   win={
                     !evaluationPaused && evaluation.live && !evaluation.error
@@ -2275,25 +2302,53 @@ function OpeningBoard({
                         if (picked && dots.includes(square) && tryMove(picked, square)) return
                         setPicked(piece?.pieceType[0] === side && square !== picked ? square : null)
                       },
+                      onSquareRightClick: ({ square }) => {
+                        setMarked((current) => {
+                          const markedSquares = current?.fen === fen ? current.squares : []
+                          return {
+                            fen,
+                            squares: markedSquares.includes(square)
+                              ? markedSquares.filter((s) => s !== square)
+                              : [...markedSquares, square],
+                          }
+                        })
+                      },
+                      allowDrawingArrows: true,
+                      clearArrowsOnClick: true,
+                      clearArrowsOnPositionChange: true,
                       arrows,
                       squareRenderer: ({ piece, square, children }) => {
                         const highlighted =
                           last?.slice(0, 2) === square || last?.slice(2, 4) === square || picked === square
                         const target = dots.includes(square)
+                        const mark = marked?.fen === fen && marked.squares.includes(square)
+                        const kingCheck =
+                          piece?.pieceType[1] === 'K' && piece.pieceType[0] === sideToMove
+                            ? positionCheck
+                            : null
                         return (
                           <div
+                            data-mark={mark || undefined}
+                            data-king-check={kingCheck ?? undefined}
                             style={{
                               width: '100%',
                               height: '100%',
                               position: 'relative',
-                              backgroundColor: highlighted
-                                ? isLight(square)
-                                  ? squares.hlLight
-                                  : squares.hlDark
-                                : undefined,
+                              backgroundColor: mark
+                                ? SQUARE_MARK_COLOR
+                                : highlighted
+                                  ? isLight(square)
+                                    ? squares.hlLight
+                                    : squares.hlDark
+                                  : undefined,
                             }}
                           >
                             {children}
+                            {kingCheck === 'mate' && (
+                              <span className="checkmate-marker" role="img" aria-label="Checkmate">
+                                #
+                              </span>
+                            )}
                             {hint?.slice(0, 2) === square && level === 2 && !hintRevealed && (
                               <span className="learn-piece-hint" aria-hidden="true" />
                             )}
@@ -2325,9 +2380,9 @@ function OpeningBoard({
                 You are now playing against Stockfish.
               </p>
             )}
-            {freeMode && (showEvaluationBar || (showBestMove && !variationMove)) && !!evaluation.error && (
+            {evaluationEnabled && !!evaluation.error && (
               <p className="error" role="alert">
-                {showBestMove && !variationMove
+                {phase !== 'result' && showBestMove && !variationMove
                   ? 'Stockfish could not find the best move: '
                   : 'Stockfish could not evaluate this position: '}
                 {evaluation.error instanceof Error ? evaluation.error.message : 'Unknown engine error.'}
