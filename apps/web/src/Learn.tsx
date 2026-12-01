@@ -26,7 +26,9 @@ import {
   openingLineSlug,
   openingProfiles,
   openingSlug,
+  firstOpeningPieceExample,
   recommendedGroups,
+  searchOpeningGroups,
   type OpeningLine,
 } from './opening-lines'
 import { isLight, NAMED_PIECES, PIECE_NAMES, reducedMotion, VisibleChessboard } from './pieces'
@@ -55,6 +57,7 @@ import { Segmented } from './Segmented'
 
 type Side = 'w' | 'b'
 type SideFilter = Side | 'all'
+type OpeningDisplayMode = 'card' | 'list'
 type LevelFilter = 'Any level' | 'Beginner' | 'Club' | 'Expert'
 type StyleFilter = 'Any style' | 'Solid' | 'Aggressive'
 type Saved = { id: string; side: Side }
@@ -70,6 +73,8 @@ function openingLevelName(level: TrainingLevel): string {
 
 const LEVEL_ORDER = { Beginner: 0, Club: 1, Expert: 2 } as const
 const STYLE_ORDER = { Solid: 0, Aggressive: 1 } as const
+const LEVEL_OPTIONS = ['Any level', 'Beginner', 'Club', 'Expert'] as const
+const STYLE_OPTIONS = ['Any style', 'Solid', 'Aggressive'] as const
 const STARTER_OPENINGS = [
   { name: 'London System', side: 'w', label: 'White' },
   { name: 'Caro-Kann Defense', side: 'b', label: 'Black · vs 1.e4' },
@@ -118,6 +123,13 @@ function sameOpening(first: Saved, second: Saved): boolean {
 
 function openingUrl(name: string, side: Side, line?: OpeningLine): string {
   return `#/openings/${openingSlug(name)}${line ? `/${openingLineSlug(line)}` : ''}?side=${side}`
+}
+
+function catalogOpeningSide(name: string): Side {
+  if (recommendedGroups.b.some((opening) => opening === name)) return 'b'
+  if (recommendedGroups.w.some((opening) => opening === name)) return 'w'
+  if (name === "King's Indian Attack") return 'w'
+  return /\b(defen[cs]e|indian|declined|countergambit)\b/i.test(name) ? 'b' : 'w'
 }
 
 function practiceUrl(side: Side): string {
@@ -279,10 +291,13 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
   const [sideFilter, setSideFilter] = useState<SideFilter>('all')
   const [level, setLevel] = useState<LevelFilter>('Any level')
   const [style, setStyle] = useState<StyleFilter>('Any style')
+  const [openingSearch, setOpeningSearch] = useState('')
+  const [openingDisplayMode, setOpeningDisplayMode] = useState<OpeningDisplayMode>('card')
   const hasFilters = sideFilter !== 'all' || level !== 'Any level' || style !== 'Any style'
   const [path = '', query = ''] = hash.split('?')
   const segments = path.split('/').slice(2)
   const practiceWithoutOpening = segments[0] === 'practice' && segments.length === 1
+  const allOpenings = segments[0] === 'all-openings' && segments.length === 1
   const group =
     segments[0] && !practiceWithoutOpening
       ? openingGroups.find((item) => openingSlug(item.name) === segments[0])
@@ -292,6 +307,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
     : undefined
   const invalidRoute =
     !practiceWithoutOpening &&
+    !allOpenings &&
     !!segments[0] &&
     (!group || (!!segments[1] && !selected) || segments.length > 2)
   const requestedSide = new URLSearchParams(query).get('side')
@@ -328,6 +344,29 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
         STYLE_ORDER[first.style] - STYLE_ORDER[second.style]
       )
     })
+  const allOpeningCards = useMemo(() => {
+    if (!allOpenings) return []
+    return openingGroups.map((group) => {
+      const side = catalogOpeningSide(group.name)
+      const profile = openingProfiles[group.name]!
+      return {
+        group,
+        side,
+        profile,
+        level: profile.level,
+        style: profile.style,
+        example: firstOpeningPieceExample(group.name, side),
+      }
+    })
+  }, [allOpenings])
+  const searchedOpenings = useMemo(() => new Set(searchOpeningGroups(openingSearch)), [openingSearch])
+  const allOpeningMatches = allOpeningCards.filter(
+    ({ group: item, side: cardSide, level: cardLevel, style: cardStyle }) =>
+      searchedOpenings.has(item) &&
+      (sideFilter === 'all' || sideFilter === cardSide) &&
+      (level === 'Any level' || level === cardLevel) &&
+      (style === 'Any style' || style === cardStyle),
+  )
   const lines = group?.displayLines ?? []
   const baseLine = lines[0]?.name === group?.name ? lines[0] : undefined
   const lineGroups = [
@@ -336,8 +375,8 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
   ]
 
   useEffect(() => {
-    document.title = `${selected?.name ?? group?.name ?? 'Openings'} · chessreview`
-  }, [group, selected])
+    document.title = `${allOpenings ? 'All openings' : (selected?.name ?? group?.name ?? 'Openings')} · chessreview`
+  }, [allOpenings, group, selected])
 
   const saveRepertoire = (next: Saved[]) => {
     if (repertoire.error) return
@@ -437,27 +476,31 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
     <>
       <AppHeader active="openings" />
       <main className="page learn">
-        {group && !invalidRoute && (
+        {(group && !invalidRoute) || allOpenings ? (
           <nav className="learn-breadcrumbs" aria-label="Breadcrumb">
             <a href="#/openings">Openings</a>
             <span aria-hidden="true">/</span>
-            {selected ? (
+            {allOpenings ? (
+              <span aria-current="page">All openings</span>
+            ) : selected && group ? (
               <>
                 <a href={openingUrl(group.name, side)}>{group.name}</a>
                 <span aria-hidden="true">/</span>
                 <span aria-current="page">{selected.name}</span>
               </>
-            ) : (
+            ) : group ? (
               <span aria-current="page">{group.name}</span>
-            )}
+            ) : null}
           </nav>
-        )}
+        ) : null}
         <div className="insights-head">
           <div className="learn-title">
             <h1>
-              {selected?.name ??
-                group?.name ??
-                (practiceWithoutOpening ? 'Practice without opening' : 'Openings')}
+              {allOpenings
+                ? 'All openings'
+                : (selected?.name ??
+                  group?.name ??
+                  (practiceWithoutOpening ? 'Practice without opening' : 'Openings'))}
             </h1>
             {group && !selected && !invalidRoute && (
               <RepertoireStar
@@ -687,7 +730,8 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
                           'An explanation is not available for this line yet.')}
                     </p>
                     <p className="muted">
-                      {line.eco} · {line.types.length ? line.types.join(', ') : 'Type not classified'}
+                      {line.eco}
+                      {line.types.length > 0 && ` · ${line.types.join(', ')}`}
                     </p>
                     <LinePreview line={line} side={side} percent={percent} groupName={group.name} />
                     {sameName.length > 1 && (
@@ -716,6 +760,145 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
                 )
               })}
             </div>
+          </section>
+        ) : allOpenings ? (
+          <section aria-label="All openings catalogue">
+            <label className="learn-all-search">
+              Search all openings
+              <input
+                type="search"
+                value={openingSearch}
+                onChange={(event) => setOpeningSearch(event.target.value)}
+                placeholder="Name, variation or ECO code"
+              />
+            </label>
+            <p className="muted">Study levels are indicative recommendations, not player ratings.</p>
+            <div className="learn-filters">
+              <div>
+                <span>Play as</span>
+                <Segmented
+                  label="Filter by side"
+                  value={sideFilter}
+                  options={[
+                    { value: 'all', label: 'All' },
+                    { value: 'w', label: 'White' },
+                    { value: 'b', label: 'Black' },
+                  ]}
+                  onChange={setSideFilter}
+                />
+              </div>
+              <label>
+                Level
+                <select value={level} onChange={(event) => setLevel(event.target.value as LevelFilter)}>
+                  {LEVEL_OPTIONS.map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Style
+                <select value={style} onChange={(event) => setStyle(event.target.value as StyleFilter)}>
+                  {STYLE_OPTIONS.map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="learn-all-toolbar">
+              <p className="learn-filter-summary" role="status">
+                Showing {allOpeningMatches.length} of {allOpeningCards.length} openings
+              </p>
+              <div className="learn-view-toggle" role="group" aria-label="Opening display mode">
+                <button
+                  type="button"
+                  aria-label="Card view"
+                  aria-pressed={openingDisplayMode === 'card'}
+                  title="Card view"
+                  onClick={() => setOpeningDisplayMode('card')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                    <rect x="3" y="3" width="8" height="8" rx="1" />
+                    <rect x="13" y="3" width="8" height="8" rx="1" />
+                    <rect x="3" y="13" width="8" height="8" rx="1" />
+                    <rect x="13" y="13" width="8" height="8" rx="1" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  aria-label="List view"
+                  aria-pressed={openingDisplayMode === 'list'}
+                  title="List view"
+                  onClick={() => setOpeningDisplayMode('list')}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                    <path d="M9 5h12M9 12h12M9 19h12" />
+                    <circle cx="4" cy="5" r="1" />
+                    <circle cx="4" cy="12" r="1" />
+                    <circle cx="4" cy="19" r="1" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            {allOpeningMatches.length === 0 ? (
+              <p className="learn-empty">No openings match the selected filters and search.</p>
+            ) : openingDisplayMode === 'card' ? (
+              <div className="learn-cards learn-all-opening-cards" aria-label="All openings">
+                {allOpeningMatches.map((opening) => {
+                  const { group: item, side: cardSide, profile, example } = opening
+                  const line = item.lines[0]!
+                  const count = item.displayLines.length
+                  const saved = repertoire.saved.some((entry) =>
+                    sameOpening(entry, { id: line.id, side: cardSide }),
+                  )
+                  return (
+                    <article className="learn-card learn-opening-card" key={item.name}>
+                      <span className="learn-card-heading">
+                        <OpeningPieceIcon move={example.move.san} side={example.move.color} />
+                        <strong>{item.name}</strong>
+                        <RepertoireStar
+                          name={item.name}
+                          side={cardSide}
+                          saved={saved}
+                          disabled={!!repertoire.error}
+                          onClick={() => toggleSaved(line.id, cardSide)}
+                        />
+                      </span>
+                      <span className="learn-card-tags">
+                        <OpeningMoveBadge line={line} side={cardSide} />
+                        <span>{opening.level}</span>
+                        <span>{opening.style}</span>
+                        <span>
+                          {count} {count === 1 ? 'line' : 'lines'}
+                        </span>
+                      </span>
+                      <span className="learn-card-description">{profile.description}</span>
+                      <button
+                        type="button"
+                        className="cta"
+                        onClick={() => navigate(openingUrl(item.name, cardSide))}
+                      >
+                        Train
+                      </button>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <ul className="learn-all-openings-list" aria-label="All openings">
+                {allOpeningMatches.map(({ group: item, side: cardSide, level, style }) => {
+                  return (
+                    <li key={item.name}>
+                      <a href={openingUrl(item.name, cardSide)}>
+                        <span>{item.name}</span>
+                        <small>
+                          {level} · {style} · {item.lines.length} {item.lines.length === 1 ? 'line' : 'lines'}
+                        </small>
+                      </a>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
           </section>
         ) : !group && !practiceWithoutOpening ? (
           <>
@@ -771,7 +954,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
               <label>
                 Level
                 <select value={level} onChange={(event) => setLevel(event.target.value as LevelFilter)}>
-                  {(['Any level', 'Beginner', 'Club', 'Expert'] as const).map((value) => (
+                  {LEVEL_OPTIONS.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
                 </select>
@@ -779,7 +962,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
               <label>
                 Style
                 <select value={style} onChange={(event) => setStyle(event.target.value as StyleFilter)}>
-                  {(['Any style', 'Solid', 'Aggressive'] as const).map((value) => (
+                  {STYLE_OPTIONS.map((value) => (
                     <option key={value}>{value}</option>
                   ))}
                 </select>
@@ -791,9 +974,14 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
                   ? 'All openings'
                   : `Openings for ${sideFilter === 'w' ? 'White' : 'Black'}`}
               </h2>
-              <button type="button" className="secondary" onClick={() => navigate(practiceUrl('w'))}>
-                Practice without opening
-              </button>
+              <div className="learn-list-actions">
+                <a className="secondary" href="#/openings/all-openings">
+                  Browse all openings
+                </a>
+                <button type="button" className="cta" onClick={() => navigate(practiceUrl('w'))}>
+                  Practice without opening
+                </button>
+              </div>
             </div>
             <div className="learn-filter-summary">
               <span>
@@ -876,7 +1064,8 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
         {selected && !invalidRoute && (
           <section className="learn-details" aria-label="Selected opening">
             <p>
-              {selected.eco} · {selected.types.length ? selected.types.join(', ') : 'Type not classified'}
+              {selected.eco}
+              {selected.types.length > 0 && ` · ${selected.types.join(', ')}`}
             </p>
             <div className="learn-actions">
               <Segmented
@@ -1099,13 +1288,14 @@ function RepertoireStar({
 }
 
 function OpeningPieceIcon({ move, side }: { move: string; side: Side }) {
+  const piece = /^[KQRBN]/.test(move) ? move[0]! : 'P'
   return (
     <span
       className="learn-card-icon"
       role="img"
-      aria-label={`First ${side === 'w' ? 'white' : 'black'} piece in an example: ${PIECE_NAMES[move[0]!]} (${move})`}
+      aria-label={`First ${side === 'w' ? 'white' : 'black'} piece in an example: ${PIECE_NAMES[piece]} (${move})`}
     >
-      <OpeningPiece piece={move[0]!} />
+      <OpeningPiece piece={piece} />
     </span>
   )
 }
@@ -1117,6 +1307,7 @@ function OpeningPiece({ piece }: { piece: string }) {
     R: 'M6 3v4h3V3h6v4h3V3h3v7l-2 2v7H5v-7l-2-2V3h3ZM4 19h16v3H4z',
     B: 'M12 3c-1.5 2-4 4.5-4 7a4 4 0 0 0 8 0c0-2.5-2.5-5-4-7Zm2 5-3 3m-1 3-2 5h8l-2-5M6 19h12v3H6z',
     N: 'M5 19c0-4 2-6 5-8L8 9l2-4 3 1 2-3 2 4c2 2 3 5 3 12H5Zm-1 0h17v3H4zM14 9h.01',
+    P: 'M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm-4 8c0 2-1.5 3.5-3 5.5V19h14v-2.5c-1.5-2-3-3.5-3-5.5H8Zm-3 10h14v2H5z',
   }
   const path = paths[piece]
   if (!path) throw new Error(`Unknown opening piece: ${piece}`)

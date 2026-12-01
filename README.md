@@ -103,6 +103,8 @@ lines remain available.
 Previously completed practices count as fully practiced.
 Suggested openings have indicative difficulty and style labels and an icon for the opening side's first
 non-pawn move in an example line; individual lines can differ.
+The full opening catalogue also gives every opening an indicative study level and a short description
+of its first-move plan. These levels are learning recommendations, not player ratings.
 Cards are ordered by level (Beginner, Club, Expert), then style (Solid before Aggressive).
 The star on an opening card or beside the opening's name saves or removes it for the selected side.
 Existing saved variations of the same opening are shown as one entry per side.

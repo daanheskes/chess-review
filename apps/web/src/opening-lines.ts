@@ -92,6 +92,24 @@ export const openingGroups = [...groups]
   })
   .sort((a, b) => a.name.localeCompare(b.name))
 
+function openingSearchText(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+export function searchOpeningGroups(query: string) {
+  const terms = openingSearchText(query).split(/\s+/).filter(Boolean)
+  if (terms.length === 0) return openingGroups
+  return openingGroups.filter(({ name, lines }) => {
+    const searchable = openingSearchText([name, ...lines.flatMap((line) => [line.name, line.eco])].join(' '))
+    return terms.every((term) => searchable.includes(term))
+  })
+}
+
 export function groupLinesByName(lines: OpeningLine[]): OpeningLine[][] {
   const grouped = new Map<string, OpeningLine[]>()
   for (const line of lines) {
@@ -156,7 +174,7 @@ type OpeningProfile = {
   description: string
 }
 
-export const openingProfiles: Record<string, OpeningProfile> = {
+const curatedOpeningProfiles: Record<string, OpeningProfile> = {
   'Italian Game': {
     level: 'Beginner',
     style: 'Aggressive',
@@ -239,6 +257,226 @@ export const openingProfiles: Record<string, OpeningProfile> = {
   },
 }
 
+const BEGINNER_OPENINGS = new Set([
+  "Bishop's Opening",
+  'Center Game',
+  'Four Knights Game',
+  'Italian Game',
+  "King's Pawn Game",
+  "King's Pawn Opening",
+  'London System',
+  "Queen's Pawn",
+  "Queen's Pawn Game",
+  'Scotch Game',
+  'Scandinavian Defense',
+  'Three Knights Opening',
+  'Vienna Game',
+])
+
+const EXPERT_OPENING_FAMILIES = [
+  /^Benko Gambit/,
+  /^Benoni Defense/,
+  /^Catalan Opening/,
+  /^Grünfeld Defense/,
+  /^King's Indian (?:Attack|Defense)/,
+  /^Nimzo-Indian Defense/,
+  /^Semi-Slav Defense/,
+  /^Sicilian Defense/,
+]
+
+function openingLevel(name: string): OpeningProfile['level'] {
+  if (BEGINNER_OPENINGS.has(name)) return 'Beginner'
+  if (EXPERT_OPENING_FAMILIES.some((family) => family.test(name))) return 'Expert'
+  return 'Club'
+}
+
+const openingPlanDescriptions: Record<string, string> = {
+  'Alekhine Defense': 'Black invites White to occupy the centre, then attacks the advanced pawns.',
+  'Amar Opening': 'White develops flexibly and keeps the central pawns back for a later break.',
+  'Amazon Attack': 'White brings the queen into the attack early and builds pressure against the centre.',
+  'Amsterdam Attack': 'White builds a broad pawn centre and prepares to attack on the kingside.',
+  "Anderssen's Opening": 'White prepares queenside expansion while keeping the central structure flexible.',
+  'Australian Defense': 'Black develops from the flank and looks to undermine White’s central pawns.',
+  'Barnes Defense': 'Black disrupts White’s centre early, accepting a weakened kingside for counterplay.',
+  'Barnes Opening': 'White keeps the centre flexible and prepares an unusual kingside setup.',
+  'Basque Opening': 'White fianchettoes a bishop to build long-range pressure against the centre.',
+  'Benko Gambit': 'Black offers a pawn for lasting queenside pressure and active piece play.',
+  'Benko Gambit Accepted':
+    'White takes the offered pawn, while Black seeks open files and queenside pressure.',
+  'Benko Gambit Declined':
+    'White declines the pawn offer and develops solidly while keeping the centre compact.',
+  'Benoni Defense':
+    'Black gives White central space in exchange for an asymmetrical position and counterplay.',
+  'Bird Opening': 'White builds a kingside attack around a forward pawn chain.',
+  "Bishop's Opening": 'White develops the bishop actively and targets the kingside before the centre closes.',
+  'Blackmar-Diemer Gambit':
+    'White sacrifices a central pawn for rapid development, open lines and attacking chances.',
+  'Blackmar-Diemer Gambit Accepted':
+    'Black accepts the pawn offer and tries to hold the material against quick development.',
+  'Blackmar-Diemer Gambit Declined':
+    'Black refuses the pawn and challenges White’s attempt to seize the initiative.',
+  'Blumenfeld Countergambit': 'Black offers a wing pawn to build a strong centre and active piece play.',
+  'Blumenfeld Countergambit Accepted':
+    'White accepts the wing-pawn offer, while Black aims to use the central space.',
+  'Bogo-Indian Defense': 'Black uses an early pin to disrupt White’s development and pressure the centre.',
+  'Bongcloud Attack':
+    'An intentionally unorthodox setup that moves the king early for an unpredictable game.',
+  'Borg Defense':
+    'Black launches an early kingside attack, accepting structural weaknesses for surprise chances.',
+  'Canard Opening': 'White builds an aggressive central formation and looks for a direct kingside attack.',
+  'Carr Defense': 'Black provokes a kingside weakness and aims to undermine White’s central pawns.',
+  'Catalan Opening': 'White fianchettoes a bishop and pressures Black’s queenside and central pawns.',
+  'Center Game': 'White challenges the centre early and opens lines for rapid development.',
+  'Center Game Accepted': 'Black accepts the central challenge, opening the position for active piece play.',
+  'Clemenz Opening': 'White delays central commitments and prepares a flexible kingside setup.',
+  'Colle System': 'White builds a compact centre, develops behind it and prepares a timely pawn break.',
+  'Creepy Crawly Formation':
+    'White builds a compact pawn formation and waits for the right moment to counterattack.',
+  'Czech Defense': 'Black keeps a compact centre and prepares to undermine White’s pawn chain.',
+  'Danish Gambit': 'White offers central pawns for quick development and open lines toward Black’s king.',
+  'Danish Gambit Accepted':
+    'Black takes the offered pawns and tries to withstand White’s lead in development.',
+  'Danish Gambit Declined':
+    'Black refuses the pawn offer and builds a sturdy centre against White’s initiative.',
+  'Döry Defense':
+    'Black uses an unusual piece outpost to disrupt White’s development and create central pressure.',
+  'Dresden Opening': 'White gives up material for active pieces and immediate tactical chances.',
+  'Duras Gambit': 'Black counterattacks immediately, trading king safety for sharp and open play.',
+  'Dutch Defense': 'Black seeks kingside attacking chances with an ambitious, less secure pawn structure.',
+  'East Indian Defense':
+    'Black fianchettoes a bishop and keeps the position flexible before counterattacking.',
+  'Elephant Gambit': 'Black strikes at the centre immediately and opens lines for active piece play.',
+  'English Defense':
+    'Black develops flexibly on the queenside and challenges White’s centre from a distance.',
+  'English Orangutan': 'White expands on the queenside and uses the flank pawns to pressure the centre.',
+  'Englund Gambit': 'Black offers a pawn to lure White into unfamiliar lines and create tactical chances.',
+  'Englund Gambit Declined':
+    'White declines the pawn offer and uses the extra space to build a central grip.',
+  Formation: 'White builds a compact, fianchettoed setup and waits for a chance to counterattack.',
+  'Four Knights Game': 'Both sides develop naturally and contest the centre in a balanced, open position.',
+  'Fried Fox Defense': 'Black takes extreme risks with the king to disrupt White’s plans from the start.',
+  'Global Opening': 'White uses a quiet flank setup and keeps several central plans available.',
+  'Goldsmith Defense': 'Black chooses an offbeat setup to avoid main-line theory and provoke weaknesses.',
+  'Grob Opening':
+    'White launches an early kingside pawn storm to provoke weaknesses and create surprise chances.',
+  'Grünfeld Defense': 'Black allows White a broad centre, then attacks it with pieces and pawn breaks.',
+  'Gunderam Defense': 'Black supports the centre with the queen and prepares coordinated piece development.',
+  'Hippopotamus Defense':
+    'Black develops both bishops on long diagonals, inviting White forward before counterattacking.',
+  'Horwitz Defense': 'Black builds a sturdy central pawn chain and keeps options open for counterplay.',
+  'Hungarian Opening': 'White fianchettoes a bishop and influences the centre from a distance.',
+  'Indian Defense':
+    'Black yields central space temporarily and prepares to counterattack with active pieces.',
+  'Irish Gambit': 'White sacrifices material early to seize the initiative before Black consolidates.',
+  'Kádas Opening': 'White uses a flank-pawn advance to unsettle the opponent and keep the centre flexible.',
+  'Kangaroo Defense': 'Black uses an early pin and flexible development to put pressure on White’s centre.',
+  "King's Gambit": 'White offers a kingside pawn for rapid development and an open attack.',
+  "King's Gambit Accepted": 'Black takes the pawn, accepting an open position and a race to develop.',
+  "King's Gambit Declined": 'Black refuses the pawn and aims to keep a firm hold on the centre.',
+  "King's Indian Attack":
+    'White builds a kingside fianchetto and compact centre before launching a pawn attack.',
+  "King's Knight Opening":
+    'White develops quickly and contests the centre before choosing a fixed pawn structure.',
+  "King's Pawn Game": 'White claims the centre and opens lines for rapid piece development.',
+  "King's Pawn Opening": 'White develops actively and keeps the central structure flexible.',
+  'Lasker Simul Special': 'White chooses an unusual fianchetto setup for a flexible, low-theory position.',
+  'Latvian Gambit': 'Black counterattacks in the open game, trading solidity for sharp tactical chances.',
+  'Latvian Gambit Accepted':
+    'White accepts the gambit and aims to convert the extra material while meeting Black’s attack.',
+  'Lemming Defense':
+    'Black develops unconventionally and keeps the position flexible to sidestep main-line theory.',
+  'Lion Defense': 'Black builds a compact centre and prepares a kingside counterattack with active pieces.',
+  'Marienbad System': 'Black fianchettoes a bishop and uses long-range pressure to challenge White’s centre.',
+  'Mexican Defense':
+    'Black develops actively and prepares a central counterthrust before White consolidates.',
+  'Mieses Opening': 'White keeps the central pawns flexible and develops before committing to a plan.',
+  'Mikenas Defense': 'Black develops actively to challenge the centre and invite structural tension.',
+  'Modern Defense':
+    'Black allows White space, then undermines the centre with piece pressure and pawn breaks.',
+  'Montevideo Defense': 'Black regroups to sidestep central pressure and prepares a later counterattack.',
+  'Neo-Grünfeld Defense': 'Black allows a broad centre, then attacks it with long-range bishop pressure.',
+  'Nimzo-Larsen Attack':
+    'White fianchettoes a bishop to pressure the centre and keep the pawn structure flexible.',
+  'Nimzowitsch Defense': 'Black challenges the centre from the flank and tempts White to overextend.',
+  'Old Indian Defense':
+    'Black builds a compact pawn centre and develops behind it before choosing a counterbreak.',
+  'Owen Defense': 'Black fianchettoes a bishop to pressure White’s central pawns along the long diagonal.',
+  'Paleface Attack': 'White builds a broad centre and gains space for an aggressive kingside setup.',
+  "Petrov's Defense":
+    'Black mirrors White’s central development and seeks an early, balanced exchange of tension.',
+  'Philidor Defense': 'Black keeps a compact central structure and prepares to challenge White’s space.',
+  'Pirc Defense': 'Black allows White space, fianchettoes a bishop and later strikes at the centre.',
+  'Polish Defense': 'Black creates asymmetrical queenside play and challenges White’s centre from the flank.',
+  'Polish Opening': 'White expands on the queenside and creates an unbalanced game from the flank.',
+  'Portuguese Opening':
+    'White develops the bishop actively and creates kingside pressure before the centre settles.',
+  "Pseudo Queen's Indian Defense":
+    'Black fianchettoes a bishop and controls central squares from the long diagonal.',
+  'Pterodactyl Defense': 'Black fianchettoes a bishop and challenges the centre from the flank.',
+  "Queen's Gambit Accepted":
+    'Black takes the offered pawn, then aims to return it while developing actively.',
+  "Queen's Indian Accelerated":
+    'Black fianchettoes quickly and pressures the centre before White consolidates.',
+  "Queen's Indian Defense":
+    'Black fianchettoes the queenside bishop and controls central squares from a distance.',
+  "Queen's Pawn": 'White builds a strong central presence while keeping development flexible.',
+  "Queen's Pawn Game": 'White claims central space and develops behind a solid pawn structure.',
+  'Rapport-Jobava System':
+    'White develops the knights actively and builds quick pressure on the centre and kingside.',
+  'Rat Defense': 'Black chooses a flexible setup and waits for a chance to challenge the centre.',
+  'Richter-Veresov Attack':
+    'White develops actively and pins a knight to create pressure against the central pawns.',
+  'Robatsch Defense': 'Black fianchettoes a bishop and prepares to undermine White’s central space.',
+  'Rubinstein Opening':
+    'White builds a compact centre and develops the pieces behind it before opening the position.',
+  'Saragossa Opening':
+    'White supports the centre from the flank and preserves options for a later pawn break.',
+  'Semi-Slav Defense': 'Black builds a strong centre while freeing the bishop, then prepares a timely break.',
+  'Semi-Slav Defense Accepted':
+    'Black accepts the central tension and seeks active piece play against White’s setup.',
+  'Slav Indian': 'Black builds a solid pawn chain and seeks queenside expansion with active counterplay.',
+  'Sodium Attack': 'White develops a knight unconventionally and keeps the central pawns flexible.',
+  'St. George Defense': 'Black challenges the centre from the flank and aims for an imbalanced position.',
+  'Tarrasch Defense': 'Black challenges the centre actively, accepting an isolated pawn for piece activity.',
+  'Three Knights Opening':
+    'Both sides develop quickly and contest the centre before choosing an open or closed game.',
+  'Torre Attack': 'White pins a knight and builds pressure on the centre from a solid setup.',
+  'Trompowsky Attack': 'White uses an early pin or exchange to disrupt Black’s central development.',
+  'Valencia Opening': 'White builds a compact centre and develops flexibly before committing to an attack.',
+  'Van Geet Opening': 'White develops a knight actively and keeps the central pawn structure flexible.',
+  "Van't Kruijs Opening": 'White keeps the centre flexible and develops before choosing a pawn break.',
+  'Vienna Gambit': 'White offers a pawn to open lines and build a quick kingside attack.',
+  'Vienna Game': 'White develops actively and keeps both central expansion and a kingside attack available.',
+  'Vulture Defense':
+    'Black establishes an active piece outpost to disrupt White’s centre and create counterplay.',
+  'Wade Defense': 'Black pins a knight early and puts pressure on White’s central development.',
+  'Ware Defense': 'Black chooses an offbeat flank setup to avoid theory and keep the centre flexible.',
+  'Ware Opening': 'White chooses an unusual flank setup and keeps the central structure flexible.',
+  'Yusupov-Rubinstein System':
+    'White develops behind a compact centre and prepares a well-timed central break.',
+  'Zaire Defense': 'Black regroups with a flexible setup and prepares to counterattack White’s centre.',
+  'Zukertort Defense': 'Black fianchettoes a bishop and challenges White’s central space from the flank.',
+  'Zukertort Opening':
+    'White develops flexibly and delays central commitments while keeping several pawn breaks available.',
+}
+
+function fallbackOpeningDescription(groupName: string): string {
+  const description = openingPlanDescriptions[groupName]
+  if (!description) throw new Error(`Opening plan description not found: ${groupName}`)
+  return description
+}
+
+export const openingProfiles: Record<string, OpeningProfile> = Object.fromEntries(
+  openingGroups.map((group) => [
+    group.name,
+    curatedOpeningProfiles[group.name] ?? {
+      level: openingLevel(group.name),
+      style: /\b(gambit|attack|countergambit)\b/i.test(group.name) ? 'Aggressive' : 'Solid',
+      description: fallbackOpeningDescription(group.name),
+    },
+  ]),
+)
+
 for (const names of Object.values(recommendedGroups)) {
   for (const name of names) {
     if (!groups.has(name)) throw new Error(`Recommended opening not found: ${name}`)
@@ -250,20 +488,37 @@ export function openingGame(line: OpeningLine) {
   return parseGame(line.pgn)
 }
 
-export function firstOpeningPiece(name: string, side: Color) {
+function openingPieceCandidates(name: string): OpeningLine[] {
   const group = openingGroups.find((item) => item.name === name)
   if (!group) throw new Error(`Opening not found: ${name}`)
   const prefix = `${group.lines[0]!.pgn} `
   const continuations = openingLines.filter((line) => line.pgn.startsWith(prefix))
-  const candidates = [
-    ...group.lines,
-    ...continuations.filter((line) => curatedOpeningIds.has(line.id)),
-    ...continuations,
-  ]
+  return [...group.lines, ...continuations.filter((line) => curatedOpeningIds.has(line.id)), ...continuations]
+}
+
+function findOpeningPiece(candidates: OpeningLine[], side: Color) {
   for (const line of candidates) {
     if (!/(?:^|\s)[KQRBN][a-h1-8x]/.test(line.pgn)) continue
     const move = openingGame(line).moves.find((item) => item.color === side && /^[KQRBN]/.test(item.san))
     if (move) return { line, move }
   }
+  return undefined
+}
+
+export function firstOpeningPiece(name: string, side: Color) {
+  const example = findOpeningPiece(openingPieceCandidates(name), side)
+  if (example) return example
   throw new Error(`No example ${side === 'w' ? 'white' : 'black'} piece move found for opening: ${name}`)
+}
+
+export function firstOpeningPieceExample(name: string, side: Color) {
+  const candidates = openingPieceCandidates(name)
+  const example = findOpeningPiece(candidates, side) ?? findOpeningPiece(candidates, side === 'w' ? 'b' : 'w')
+  if (example) return example
+  const line = candidates[0]
+  if (!line) throw new Error(`No lines found for opening: ${name}`)
+  const moves = openingGame(line).moves
+  const move = moves.find((item) => item.color === side) ?? moves[0]
+  if (!move) throw new Error(`No moves found for opening: ${name}`)
+  return { line, move }
 }

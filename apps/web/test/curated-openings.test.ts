@@ -4,13 +4,16 @@ import {
   curatedOpeningIds,
   displayOpeningLines,
   firstOpeningPiece,
+  firstOpeningPieceExample,
   groupLinesByName,
   openingGame,
   openingGroups,
   openingLines,
   openingLineSlug,
+  openingProfiles,
   openingSlug,
   recommendedGroups,
+  searchOpeningGroups,
   type OpeningLine,
 } from '../src/opening-lines'
 
@@ -108,6 +111,26 @@ describe('curated opening lines', () => {
     }
   })
 
+  it('searches the full opening catalogue by family, variation, or ECO code', () => {
+    expect(searchOpeningGroups('')).toEqual(openingGroups)
+    expect(searchOpeningGroups('  rEti  ').map((group) => group.name)).toContain('Réti Opening')
+    expect(searchOpeningGroups('giuoco pianissimo').map((group) => group.name)).toContain('Italian Game')
+    expect(searchOpeningGroups('B01').map((group) => group.name)).toContain('Scandinavian Defense')
+    expect(searchOpeningGroups('no such opening')).toEqual([])
+  })
+
+  it('gives every opening group an indicative level, style, and opening plan', () => {
+    expect(Object.keys(openingProfiles).sort()).toEqual(openingGroups.map((group) => group.name).sort())
+    for (const group of openingGroups) {
+      const profile = openingProfiles[group.name]!
+      expect(['Beginner', 'Club', 'Expert']).toContain(profile.level)
+      expect(['Solid', 'Aggressive']).toContain(profile.style)
+      expect(profile.description.trim(), group.name).not.toBe('')
+      expect(profile.description, group.name).not.toMatch(/^Explore \d+ catalogued lines/)
+      expect(profile.description, group.name).not.toMatch(/(?:White starts with|Black replies with)\s+\d/)
+    }
+  })
+
   it('groups same-named continuations without discarding any playable lines', () => {
     for (const names of Object.values(recommendedGroups)) {
       for (const name of names) {
@@ -161,5 +184,14 @@ describe('curated opening lines', () => {
     expect(firstOpeningPiece('Caro-Kann Defense', 'b').move.san).toBe('Nd7')
     expect(firstOpeningPiece('London System', 'w').move.san).toBe('Nf3')
     expect(firstOpeningPiece("Queen's Gambit", 'w').move.san).toBe('Nc3')
+  })
+
+  it('provides a card icon move for every opening, even when that side only has pawn moves', () => {
+    for (const group of openingGroups) {
+      for (const side of ['w', 'b'] as const) {
+        expect(firstOpeningPieceExample(group.name, side).move.san.length, group.name).toBeGreaterThan(0)
+      }
+    }
+    expect(firstOpeningPieceExample('Clemenz Opening', 'b').move.san).toBe('h3')
   })
 })
