@@ -851,9 +851,10 @@ function LinePreview({
   const ref = useRef<HTMLDivElement>(null)
   const [visible, setVisible] = useState(false)
   const [playing, setPlaying] = useState(false)
-  const [ply, setPly] = useState(0)
-  const needsGame = visible || playing || ply > 0
+  const [ply, setPly] = useState<number | null>(null)
+  const needsGame = visible || playing || ply !== null
   const game = useMemo(() => (needsGame ? openingGame(line) : null), [line, needsGame])
+  const displayPly = ply ?? game?.moves.length ?? 0
   const squares = BOARDS[usePrefs().board]
 
   useEffect(() => {
@@ -866,10 +867,10 @@ function LinePreview({
   }, [])
 
   useEffect(() => {
-    if (!playing || !game) return
+    if (!playing || !game || ply === null) return
     const timer = window.setTimeout(() => {
       if (ply + 1 === game.moves.length) setPlaying(false)
-      setPly((current) => current + 1)
+      setPly(ply + 1)
     }, PLAYBACK_DELAY)
     return () => window.clearTimeout(timer)
   }, [playing, game, ply])
@@ -881,14 +882,14 @@ function LinePreview({
         ref={ref}
         className="learn-line-preview board"
         role="img"
-        aria-label={`${line.name} preview${game ? `, move ${ply} of ${game.moves.length}` : ''}`}
+        aria-label={`${line.name} preview${game ? `, move ${displayPly} of ${game.moves.length}` : ''}`}
       >
         {visible && game && (
           <div aria-hidden="true">
             <VisibleChessboard
               active
               options={{
-                position: game.fens[ply]!,
+                position: game.fens[displayPly]!,
                 boardOrientation: side === 'w' ? 'white' : 'black',
                 pieces: NAMED_PIECES,
                 allowDragging: false,
@@ -927,7 +928,7 @@ function LinePreview({
             <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z" strokeWidth="1.8" />
             <circle cx="12" cy="12" r="3" strokeWidth="1.8" />
           </svg>
-          {ply > 0 && !playing ? 'Watch again' : 'Watch'}
+          {ply !== null && ply > 0 && !playing ? 'Watch again' : 'Watch'}
         </button>
         <a className="cta" href={openingUrl(groupName, side, line)}>
           Train

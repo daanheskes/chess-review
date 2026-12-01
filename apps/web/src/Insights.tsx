@@ -1,11 +1,23 @@
-import { insights, playersIn, type Insights as Stats, type Phase, type Tally } from '@chessreview/core'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  chronological,
+  insights,
+  playersIn,
+  PRESETS,
+  type GameFacts,
+  type Insights as Stats,
+  type Phase,
+  type PresetName,
+  type Tally,
+} from '@chessreview/core'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './AppHeader'
 import { useAsync } from './hooks'
 import { factsFor, tacticName } from './insight-facts'
+import { INSIGHT_ROW_LIMIT, visibleInsightRows } from './insight-rows'
 import { ERRORS, META } from './labels'
+import { openingGroups, openingSlug } from './opening-lines'
 import { rememberedPlayer } from './prefs'
-import { getReviewService } from './services'
+import { gameIdFromUrl, getReviewService, type ReviewPlatform, type StoredReview } from './services'
 
 const PHASE_NAMES: Record<Phase, string> = {
   opening: 'Opening',
@@ -20,6 +32,7 @@ const TIME_NAMES: Record<string, string> = {
   daily: 'Daily',
   unknown: 'Unknown',
 }
+const openingUrls = new Map(openingGroups.map(({ name }) => [name, `#/openings/${openingSlug(name)}`]))
 const pct = (v: number | null) => (v === null ? '–' : `${v.toFixed(0)}%`)
 
 /** Statistics across every game reviewed on this device, for one player. Nothing leaves the device. */
@@ -87,7 +100,7 @@ export function InsightsPage() {
             {progress?.key === key ? ` (${progress.done} of ${progress.total})` : ''}…
           </p>
         ) : (
-          <Report stats={stats} player={player} />
+          <Report stats={stats} player={player} games={facts.value ?? []} reviews={reviews} />
         )}
       </main>
     </>
@@ -96,8 +109,43 @@ export function InsightsPage() {
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
 
-function Report({ stats, player }: { stats: Stats; player: string | null }) {
+function Report({
+  stats,
+  player,
+  games,
+  reviews,
+}: {
+  stats: Stats
+  player: string | null
+  games: GameFacts[]
+  reviews: StoredReview[]
+}) {
   const best = stats.openings.filter((o) => o.games >= 2)
+  const [showAllOpenings, setShowAllOpenings] = useState(false)
+  const [showAllTactics, setShowAllTactics] = useState(false)
+  const [expandedOpenings, setExpandedOpenings] = useState<Set<string>>(() => new Set())
+  const [showAllBrilliantGames, setShowAllBrilliantGames] = useState(false)
+  const [expandedBrilliantGames, setExpandedBrilliantGames] = useState<Set<string>>(() => new Set())
+  const defaultOpenings = best.length ? best : stats.openings
+  const openingRows = showAllOpenings ? stats.openings : visibleInsightRows(defaultOpenings, false)
+  const canToggleOpenings = Math.min(defaultOpenings.length, INSIGHT_ROW_LIMIT) < stats.openings.length
+  const tacticRows = visibleInsightRows(stats.tactics, showAllTactics)
+  const reviewsById = useMemo(() => new Map(reviews.map((stored) => [stored.id, stored] as const)), [reviews])
+  const brilliantGames = useMemo(() => {
+    return chronological(games)
+      .flatMap((game) => {
+        const stored = reviewsById.get(game.id)
+        if (!stored) return []
+        const color = game.side === 'white' ? 'w' : 'b'
+        const moves = stored.review.moves
+          .filter((move) => move.color === color && move.label === 'Brilliant')
+          .map(({ ply, number, san }) => ({ ply, number, san }))
+        return moves.length ? [{ game, moves }] : []
+      })
+      .reverse()
+  }, [games, reviewsById])
+  const brilliantMoveCount = sum(brilliantGames.map(({ moves }) => moves.length))
+  const visibleBrilliantGames = visibleInsightRows(brilliantGames, showAllBrilliantGames)
   const phases = Object.keys(PHASE_NAMES) as Phase[]
   const record = {
     won: sum(stats.timeClasses.map((t) => t.wins)),
@@ -263,7 +311,7 @@ function Report({ stats, player }: { stats: Stats; player: string | null }) {
               </p>
               <table className="rtable tally">
                 <tbody>
-                  {stats.tactics.slice(0, 8).map((t) => (
+                  {tacticRows.map((t) => (
                     <tr key={`${t.kind}/${t.perspective}`}>
                       <th scope="row">{tacticName(t.kind, t.perspective)}</th>
                       <td>{t.count}</td>
@@ -283,6 +331,15 @@ function Report({ stats, player }: { stats: Stats; player: string | null }) {
                   ))}
                 </tbody>
               </table>
+              {stats.tactics.length > INSIGHT_ROW_LIMIT && (
+                <button
+                  className="ghost more"
+                  type="button"
+                  onClick={() => setShowAllTactics((show) => !show)}
+                >
+                  {showAllTactics ? 'Show less' : `Show all ${stats.tactics.length} tactics`}
+                </button>
+              )}
             </>
           )}
         </section>
@@ -291,12 +348,28 @@ function Report({ stats, player }: { stats: Stats; player: string | null }) {
       <div className="pair">
         <section className="card" aria-labelledby="openings">
           <h2 id="openings">Openings</h2>
-          <TallyTable
-            rows={(best.length ? best : stats.openings).slice(0, 8).map((o) => ({ name: o.opening, ...o }))}
-            label="Opening"
+          <OpeningList
+            rows={openingRows}
+            games={games}
+            player={player}
+            reviewsById={reviewsById}
+            expanded={expandedOpenings}
+            onToggle={(opening) =>
+              setExpandedOpenings((current) => {
+                const next = new Set(current)
+                if (next.has(opening)) next.delete(opening)
+                else next.add(opening)
+                return next
+              })
+            }
           />
-          {best.length > 0 && best.length < stats.openings.length && (
-            <p className="note muted">Openings you have played at least twice.</p>
+          {canToggleOpenings && (
+            <button className="ghost more" type="button" onClick={() => setShowAllOpenings((show) => !show)}>
+              {showAllOpenings ? 'Show less' : `Show all ${stats.openings.length} openings`}
+            </button>
+          )}
+          {!showAllOpenings && best.length > 0 && best.length < stats.openings.length && (
+            <p className="note muted">Openings you have most commonly played.</p>
           )}
         </section>
 
@@ -307,9 +380,349 @@ function Report({ stats, player }: { stats: Stats; player: string | null }) {
             label="Time control"
           />
         </section>
+
+        <section className="card brilliant-card" aria-labelledby="brilliant-moves">
+          <h2 id="brilliant-moves">Brilliant moves</h2>
+          <div className="brilliant-summary">
+            <p className="brilliant-detail muted">
+              {brilliantGames.length} game{brilliantGames.length === 1 ? '' : 's'} with a Brilliant ·{' '}
+              {(brilliantMoveCount / stats.games).toFixed(2)} per reviewed game
+            </p>
+          </div>
+          {brilliantGames.length === 0 ? (
+            <p className="muted">No Brilliant moves found in your reviewed games yet.</p>
+          ) : (
+            <>
+              <div
+                className="brilliant-table-scroll"
+                role="region"
+                aria-label="Scrollable Brilliant moves table"
+                tabIndex={0}
+              >
+                <table className="rtable brilliant-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Game</th>
+                      <th scope="col">Result</th>
+                      <th scope="col">Amount</th>
+                      <th scope="col">
+                        <span className="sr-only">Open game or expand moves</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleBrilliantGames.map(({ game, moves }) => {
+                      const isExpandable = moves.length > 1
+                      const isExpanded = isExpandable && expandedBrilliantGames.has(game.id)
+                      const moveListId = `brilliant-moves-${encodeURIComponent(game.id)}`
+                      const gameLabel = `${game.date ?? 'Date unknown'} · vs ${game.opponent}`
+
+                      return (
+                        <Fragment key={game.id}>
+                          <tr className={`brilliant-game-row${isExpanded ? ' expanded' : ''}`}>
+                            <th scope="row">
+                              <span className="opening-game-description">
+                                {game.date ? (
+                                  <time dateTime={game.date}>{game.date}</time>
+                                ) : (
+                                  <span>Date unknown</span>
+                                )}
+                                <span>vs {game.opponent}</span>
+                              </span>
+                              {isExpandable ? (
+                                <button
+                                  className="brilliant-row-action"
+                                  type="button"
+                                  aria-label={`${isExpanded ? 'Hide' : 'Show'} Brilliant moves for ${gameLabel}`}
+                                  aria-expanded={isExpanded}
+                                  aria-controls={moveListId}
+                                  onClick={() =>
+                                    setExpandedBrilliantGames((current) => {
+                                      const next = new Set(current)
+                                      if (next.has(game.id)) next.delete(game.id)
+                                      else next.add(game.id)
+                                      return next
+                                    })
+                                  }
+                                />
+                              ) : (
+                                <a
+                                  className="brilliant-row-action"
+                                  aria-label={`Open review at Brilliant move for ${gameLabel}`}
+                                  href={reviewHref(game.id, player, reviewsById.get(game.id), moves[0]?.ply)}
+                                />
+                              )}
+                            </th>
+                            <td>
+                              <span
+                                className={`pill ${game.result === 'win' ? 'won' : game.result === 'loss' ? 'lost' : ''}`}
+                              >
+                                {resultName(game.result)}
+                              </span>
+                            </td>
+                            <td>
+                              <span className="brilliant-count">
+                                <span className="brilliant-glyph" aria-hidden="true">
+                                  {META.Brilliant.glyph}
+                                </span>
+                                {moves.length}
+                              </span>
+                            </td>
+                            <td className="opening-disclosure-cell">
+                              {isExpandable && (
+                                <span className="opening-disclosure" aria-hidden="true">
+                                  <svg
+                                    className="opening-chevron"
+                                    viewBox="0 0 24 24"
+                                    width="18"
+                                    height="18"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden="true"
+                                  >
+                                    <path d="m6 9 6 6 6-6" />
+                                  </svg>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                          {isExpandable && (
+                            <tr className="brilliant-moves-row" hidden={!isExpanded}>
+                              <td colSpan={4}>
+                                <ul
+                                  className="brilliant-move-list"
+                                  id={moveListId}
+                                  aria-label={`Brilliant moves for ${gameLabel}`}
+                                >
+                                  {moves.map((move) => (
+                                    <li key={move.ply}>
+                                      <a
+                                        className="brilliant-move-link"
+                                        href={reviewHref(game.id, player, reviewsById.get(game.id), move.ply)}
+                                      >
+                                        <span className="brilliant-glyph" aria-hidden="true">
+                                          {META.Brilliant.glyph}
+                                        </span>
+                                        <span>
+                                          {game.side === 'white' ? `${move.number}.` : `${move.number}...`}{' '}
+                                          {move.san}
+                                        </span>
+                                      </a>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {brilliantGames.length > INSIGHT_ROW_LIMIT && (
+                <button
+                  className="ghost more"
+                  type="button"
+                  onClick={() => setShowAllBrilliantGames((show) => !show)}
+                >
+                  {showAllBrilliantGames ? 'Show less' : `Show all ${brilliantGames.length} brilliants`}
+                </button>
+              )}
+            </>
+          )}
+        </section>
       </div>
     </>
   )
+}
+
+function OpeningList({
+  rows,
+  games,
+  player,
+  reviewsById,
+  expanded,
+  onToggle,
+}: {
+  rows: readonly Stats['openings'][number][]
+  games: GameFacts[]
+  player: string | null
+  reviewsById: ReadonlyMap<string, StoredReview>
+  expanded: ReadonlySet<string>
+  onToggle: (opening: string) => void
+}) {
+  const gamesByOpening = useMemo(() => {
+    const groups = new Map<string, GameFacts[]>()
+    for (const game of chronological(games)) {
+      const group = groups.get(game.opening) ?? []
+      group.push(game)
+      groups.set(game.opening, group)
+    }
+    return groups
+  }, [games])
+
+  return (
+    <div className="opening-table-scroll" role="region" aria-label="Scrollable openings table" tabIndex={0}>
+      <table className="rtable opening-table">
+        <thead>
+          <tr>
+            <th scope="col">Opening</th>
+            <th scope="col">Games</th>
+            <th scope="col" title="Wins, draws and losses">
+              W / D / L
+            </th>
+            <th scope="col" title="Points per game: a win is 1, a draw a half">
+              Score
+            </th>
+            <th scope="col">Accuracy</th>
+            <th scope="col">
+              <span className="sr-only">Expand games</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => {
+            const isExpanded = expanded.has(row.opening)
+            const listId = `opening-games-${encodeURIComponent(row.opening)}`
+            const openingGames = [...(gamesByOpening.get(row.opening) ?? [])].reverse()
+            const trainerUrl = openingUrls.get(row.opening)
+            return (
+              <Fragment key={row.opening}>
+                <tr className="opening-row">
+                  <th scope="row">
+                    {trainerUrl ? (
+                      <a
+                        className="opening-trainer"
+                        href={trainerUrl}
+                        aria-label={`Study ${row.opening} in the opening trainer`}
+                      >
+                        {row.opening}
+                      </a>
+                    ) : (
+                      row.opening
+                    )}
+                  </th>
+                  <td>{row.games}</td>
+                  <td>
+                    {row.wins} / {row.draws} / {row.losses}
+                  </td>
+                  <td>{pct(row.score)}</td>
+                  <td>{row.accuracy.toFixed(1)}%</td>
+                  <td className="opening-disclosure-cell">
+                    <button
+                      className="opening-disclosure"
+                      type="button"
+                      aria-label={`${isExpanded ? 'Hide' : 'Show'} games for ${row.opening}`}
+                      aria-expanded={isExpanded}
+                      aria-controls={listId}
+                      onClick={() => onToggle(row.opening)}
+                    >
+                      <svg
+                        className="opening-chevron"
+                        viewBox="0 0 24 24"
+                        width="18"
+                        height="18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="m6 9 6 6 6-6" />
+                      </svg>
+                    </button>
+                  </td>
+                </tr>
+                <tr className="opening-games-row" hidden={!isExpanded}>
+                  <td colSpan={6}>
+                    <ul className="opening-games" id={listId} aria-label={`${row.opening} games`}>
+                      {openingGames.map((game) => (
+                        <li key={game.id}>
+                          <a
+                            className="opening-game"
+                            href={reviewHref(game.id, player, reviewsById.get(game.id))}
+                          >
+                            <span className="opening-game-description">
+                              {game.date ? (
+                                <time dateTime={game.date}>{game.date}</time>
+                              ) : (
+                                <span>Date unknown</span>
+                              )}
+                              <span>vs {game.opponent}</span>
+                            </span>
+                            <span className="opening-game-data">
+                              <span
+                                className={`pill ${game.result === 'win' ? 'won' : game.result === 'loss' ? 'lost' : ''}`}
+                              >
+                                {resultName(game.result)}
+                              </span>
+                              <span className="opening-game-accuracy">
+                                {game.accuracy.toFixed(1)}% accuracy
+                              </span>
+                            </span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </td>
+                </tr>
+              </Fragment>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function reviewHref(
+  id: string,
+  player: string | null,
+  stored: StoredReview | undefined,
+  initialPly?: number,
+) {
+  const query = new URLSearchParams()
+  if (player) query.set('u', player)
+  const share = stored ? shareForReview(stored, player) : null
+  if (share) {
+    query.set('platform', share.platform)
+    query.set('depth', share.depth)
+    query.set('game', share.game)
+    if (share.month) query.set('month', share.month)
+  }
+  if (initialPly && Number.isSafeInteger(initialPly)) query.set('ply', String(initialPly))
+  return `#/review/${id}${query.size ? `?${query}` : ''}`
+}
+
+function shareForReview(stored: StoredReview, player: string | null) {
+  const { review } = stored
+  const site = review.headers.Site ?? ''
+  const lichessGame = gameIdFromUrl('lichess', site)
+  const chesscomGame = gameIdFromUrl('chesscom', site)
+  const platform: ReviewPlatform | null = lichessGame ? 'lichess' : chesscomGame ? 'chesscom' : null
+  const game = platform === 'lichess' ? lichessGame : platform === 'chesscom' ? chesscomGame : null
+  const depth = (Object.keys(PRESETS) as PresetName[]).find(
+    (name) => PRESETS[name].depth === review.settings.depth && PRESETS[name].nodes === review.settings.nodes,
+  )
+  if (!platform || !game || !depth) return null
+  if (platform === 'chesscom') {
+    const date = review.headers.Date?.match(/^(\d{4})[.-](0[1-9]|1[0-2])/)
+    if (!player || !date) return null
+    return { platform, game, depth, month: `${date[1]}/${date[2]}` }
+  }
+  return { platform, game, depth }
+}
+
+function resultName(result: GameFacts['result']) {
+  if (result === 'win') return 'Win'
+  if (result === 'loss') return 'Loss'
+  if (result === 'draw') return 'Draw'
+  return 'Result unknown'
 }
 
 function TallyTable({ rows, label }: { rows: Array<Tally & { name: string }>; label: string }) {

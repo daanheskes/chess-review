@@ -254,3 +254,183 @@
     display: none;
   }
 }
+
+.opening-table-scroll,
+.brilliant-table-scroll {
+  contain: paint;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  margin-top: var(--s-3);
+}
+.insights .opening-table,
+.insights .brilliant-table {
+  min-width: 560px;
+  margin-top: 0;
+}
+.insights .opening-table th:last-child,
+.insights .brilliant-table th:last-child,
+.opening-disclosure-cell {
+  width: 32px;
+  padding-right: 0;
+}
+.opening-disclosure-cell {
+  white-space: nowrap;
+}
+.opening-disclosure {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  margin-left: auto;
+  color: var(--ink-2);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.opening-disclosure:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.opening-chevron {
+  color: var(--ink-2);
+  transition: transform 140ms ease;
+}
+.opening-disclosure[aria-expanded='true'] .opening-chevron {
+  transform: rotate(180deg);
+}
+.opening-games-row > td,
+.brilliant-moves-row > td {
+  padding: 0 0 var(--s-3) var(--s-3);
+}
+.opening-games,
+.brilliant-move-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.opening-games li,
+.brilliant-move-list li {
+  border-top: 1px solid var(--line);
+}
+.opening-game {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-4);
+  padding: 8px var(--s-3);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  text-decoration: none;
+}
+.opening-game:hover,
+.brilliant-move-link:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.opening-game:focus-visible,
+.brilliant-move-link:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.opening-game-description,
+.opening-game-data {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-3);
+}
+.opening-game-accuracy {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+.brilliant-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-1) var(--s-4);
+  margin: 0 0 var(--s-3);
+}
+.brilliant-total {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+  font-size: 1.125rem;
+}
+.brilliant-total b {
+  font: 600 1.5rem / 1 var(--font-mono);
+}
+.brilliant-glyph,
+.brilliant-game-meta b {
+  color: var(--t-brilliant);
+  font-weight: 700;
+}
+.brilliant-total strong {
+  font-weight: 600;
+}
+.brilliant-detail {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.brilliant-game-row {
+  position: relative;
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.insights .brilliant-table .brilliant-game-row th {
+  font: 400 var(--fs-sm) var(--font-mono);
+}
+.brilliant-game-row:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+.insights .brilliant-table .brilliant-game-row:hover th {
+  color: var(--ink);
+}
+.brilliant-row-action {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  color: transparent;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.brilliant-row-action:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.brilliant-game-row.expanded .opening-chevron {
+  transform: rotate(180deg);
+}
+.brilliant-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.brilliant-move-list {
+  padding-left: var(--s-1);
+}
+.brilliant-move-link {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 8px var(--s-3);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+
+@media (max-width: 560px) {
+  .opening-games,
+  .brilliant-move-list {
+    padding-left: var(--s-1);
+  }
+}

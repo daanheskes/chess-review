@@ -24,7 +24,7 @@ const LearnPage = lazy(() => import('./Learn').then((m) => ({ default: m.LearnPa
 
 // Routes live in the hash so a reload keeps you on the same review:
 //   #/                      game list
-//   #/review/<id>?u=<name>  one review (u = whose games you were browsing)
+//   #/review/<id>?u=<name>&ply=<ply>  one review (u = whose games you were browsing)
 //   Shared game links add platform, depth and game; chess.com links also need month.
 //   #/insights              statistics across every stored review
 //   #/train[?tab=mistakes&tactic=<kind>&p=<side>&u=<name>]  puzzles or recent mistake positions
@@ -37,6 +37,9 @@ function parse(hash: string) {
   const depth = q.get('depth')
   const game = q.get('game')
   const month = q.get('month')
+  const rawPly = q.get('ply')
+  const parsedPly = rawPly && /^\d+$/.test(rawPly) ? Number(rawPly) : 0
+  const initialPly = Number.isSafeInteger(parsedPly) ? parsedPly : 0
   const share: ReviewShare | null =
     isReviewPlatform(platform) &&
     isPresetName(depth) &&
@@ -49,7 +52,7 @@ function parse(hash: string) {
           ...(month ? { month } : {}),
         }
       : null
-  return { id: m[1], me: q.get('u'), share }
+  return { id: m[1], me: q.get('u'), share, initialPly }
 }
 
 /** What a `#/train?tactic=<kind>&p=<side>&u=<name>` link asks for: one tactic (null for all puzzles), which side of it, and whose. */
@@ -115,7 +118,7 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
           />
         </Suspense>
       ) : route ? (
-        <ReviewPage id={route.id} me={route.me} share={route.share} />
+        <ReviewPage id={route.id} me={route.me} share={route.share} initialPly={route.initialPly} />
       ) : (
         <Home />
       )}
@@ -123,7 +126,7 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
   )
 }
 
-export function reviewHash(id: string, me: string | null, share: ReviewShare | null = null) {
+export function reviewHash(id: string, me: string | null, share: ReviewShare | null = null, initialPly = 0) {
   const q = new URLSearchParams()
   if (me) q.set('u', me)
   if (share) {
@@ -132,6 +135,7 @@ export function reviewHash(id: string, me: string | null, share: ReviewShare | n
     q.set('game', share.game)
     if (share.month) q.set('month', share.month)
   }
+  if (Number.isSafeInteger(initialPly) && initialPly > 0) q.set('ply', String(initialPly))
   return `#/review/${id}${q.size ? `?${q}` : ''}`
 }
 

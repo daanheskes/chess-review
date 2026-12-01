@@ -43,7 +43,17 @@ const MOVE_LIST_BADGES: ReadonlySet<Label> = new Set([
   'Blunder',
 ])
 
-export function ReviewPage({ id, me, share }: { id: string; me: string | null; share: ReviewShare | null }) {
+export function ReviewPage({
+  id,
+  me,
+  share,
+  initialPly = 0,
+}: {
+  id: string
+  me: string | null
+  share: ReviewShare | null
+  initialPly?: number
+}) {
   const state = useReviewState(id)
   const { engine } = usePrefs()
   const recoveryKey =
@@ -57,10 +67,20 @@ export function ReviewPage({ id, me, share }: { id: string; me: string | null; s
   })
   useEffect(() => {
     if (recoveryKey && !recovery.loading && recovery.value && recovery.value !== id)
-      location.hash = reviewHash(recovery.value, me, share)
-  }, [recoveryKey, recovery.loading, recovery.value, id, me, share])
+      location.hash = reviewHash(recovery.value, me, share, initialPly)
+  }, [recoveryKey, recovery.loading, recovery.value, id, me, share, initialPly])
 
-  if (state?.status === 'done') return <ReviewView id={id} review={state.review} me={me} share={share} />
+  if (state?.status === 'done')
+    return (
+      <ReviewView
+        key={`${id}:${initialPly}`}
+        id={id}
+        review={state.review}
+        me={me}
+        share={share}
+        initialPly={initialPly}
+      />
+    )
 
   return (
     <>
@@ -525,10 +545,7 @@ export function ReviewView({
                   d="M8 20V5M8 5L4.5 8.5M8 5l3.5 3.5M16 4v15M16 19l-3.5-3.5M16 19l3.5-3.5"
                 />
                 {exploring && (
-                  <button
-                    className="secondary sm mobile-explore-back"
-                    onClick={() => setExploring(null)}
-                  >
+                  <button className="secondary sm mobile-explore-back" onClick={() => setExploring(null)}>
                     Back to the game
                   </button>
                 )}
