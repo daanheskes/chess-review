@@ -239,9 +239,35 @@ export function OpeningTrainingMoveTable({
   )
 }
 
+export function CopyOpeningPgn({ pgn }: { pgn: string }) {
+  const [message, setMessage] = useState('')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(pgn)
+      setMessage('PGN copied.')
+    } catch {
+      setMessage('Could not copy the PGN.')
+    }
+  }
+  return (
+    <p className="move-list-actions">
+      <button className="link" onClick={() => void copy()}>
+        Copy PGN to clipboard
+      </button>
+      {message && (
+        <span className="muted" role="status">
+          {' '}
+          {message}
+        </span>
+      )}
+    </p>
+  )
+}
+
 export function OpeningTrainingReview({
   initialFen,
   moves,
+  pgn,
   errors,
   moveLabels,
   side,
@@ -255,6 +281,7 @@ export function OpeningTrainingReview({
 }: {
   initialFen: string
   moves: TrainingMove[]
+  pgn: string
   errors: OpeningAttemptError[]
   moveLabels: Array<{ ply: number; label: Label }>
   side: 'w' | 'b'
@@ -617,6 +644,7 @@ export function OpeningTrainingReview({
             backToOpening()
           }}
         />
+        <CopyOpeningPgn pgn={pgn} />
         <p className="muted">
           Use the arrow keys to step through moves, B to toggle the best move, and Esc to return to the
           opening.

@@ -163,6 +163,7 @@ export function ReviewView({
   const [showBestAlternative, setShowBestAlternative] = useState(false)
   const [tab, setTab] = useState<'moves' | 'report'>('moves')
   const [shareMessage, setShareMessage] = useState('')
+  const [pgnMessage, setPgnMessage] = useState('')
   // Moves the user is trying out on the board: never stored, never part of the review.
   const [exploring, setExploring] = useState<Exploration | null>(null)
   // A piece picked up by clicking, waiting for a click on where it goes.
@@ -330,6 +331,16 @@ export function ReviewView({
       setShareMessage('Link copied.')
     } catch {
       setShareMessage('Could not copy the link. Copy it from the address bar instead.')
+    }
+  }
+  const copyPgn = async () => {
+    try {
+      const stored = await (await getReviewService()).stored(id)
+      if (!stored) throw new Error('Review PGN is not available on this device.')
+      await navigator.clipboard.writeText(stored.pgn)
+      setPgnMessage('PGN copied.')
+    } catch {
+      setPgnMessage('Could not copy the PGN.')
     }
   }
 
@@ -663,6 +674,17 @@ export function ReviewView({
                       />
                     )}
                     <MoveList review={review} ply={ply} onSelect={goto} />
+                    <p className="move-list-actions">
+                      <button className="link" onClick={() => void copyPgn()}>
+                        Copy PGN to clipboard
+                      </button>
+                      {pgnMessage && (
+                        <span className="muted" role="status">
+                          {' '}
+                          {pgnMessage}
+                        </span>
+                      )}
+                    </p>
                   </>
                 ) : (
                   <Report review={review} mySide={mySide} goto={goto} id={id} />

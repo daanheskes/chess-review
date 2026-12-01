@@ -5,6 +5,7 @@ import {
   openingAttemptLabel,
   openingMoveDecision,
   openingMoveLoss,
+  openingTrainingPgn,
   requiredOpeningMoves,
 } from '../src/opening-training'
 
@@ -19,6 +20,23 @@ describe('opening training progression', () => {
     expect(([4, 5, 6, 7, 8, 9, 10, 11, 12] as const).map(requiredOpeningMoves)).toEqual([
       2, 3, 4, 5, 6, 7, 8, 9, 10,
     ])
+  })
+
+  it('includes the training perspective in PGN player tags', () => {
+    const moves = [
+      { number: 1, color: 'w' as const, san: 'e4' },
+      { number: 1, color: 'b' as const, san: 'e5' },
+      { number: 2, color: 'w' as const, san: 'Nf3' },
+    ]
+    const whitePgn = openingTrainingPgn(moves, 'w')
+    expect(whitePgn).toContain('[White "Me"]')
+    expect(whitePgn).toContain('[Black "Opening Trainer"]')
+    expect(whitePgn).toContain('1. e4 e5 2. Nf3 *')
+
+    const blackPgn = openingTrainingPgn([{ number: 3, color: 'b', san: 'e5' }], 'b')
+    expect(blackPgn).toContain('[White "Opening Trainer"]')
+    expect(blackPgn).toContain('[Black "Me"]')
+    expect(blackPgn).toContain('3... e5 *')
   })
 
   it('uses white-perspective engine scores consistently for both sides', () => {

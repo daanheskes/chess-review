@@ -12,6 +12,33 @@ import type { LiveEval } from './services'
 
 export type OpeningTrainingLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
 
+export function openingTrainingPgn(
+  moves: readonly { number: number; color: 'w' | 'b'; san: string }[],
+  side: 'w' | 'b',
+): string {
+  const tokens: string[] = []
+  moves.forEach((move, index) => {
+    if (move.color === 'w') tokens.push(`${move.number}.`)
+    else if (index === 0) tokens.push(`${move.number}...`)
+    tokens.push(move.san)
+  })
+  tokens.push('*')
+  const white = side === 'w' ? 'Me' : 'Opponent'
+  const black = side === 'b' ? 'Me' : 'Opponent'
+  return [
+    '[Event "Opening training"]',
+    '[Site "?"]',
+    '[Date "????.??.??"]',
+    '[Round "-"]',
+    `[White "${white}"]`,
+    `[Black "${black}"]`,
+    '[Result "*"]',
+    '',
+    tokens.join(' '),
+    '',
+  ].join('\n')
+}
+
 export type OpeningMoveDecision = 'accept' | 'inaccuracy' | 'reject'
 
 export function openingMoveDecision(loss: number, best: boolean): OpeningMoveDecision {

@@ -562,6 +562,10 @@ kbd {
   overflow-y: auto;
   font-family: var(--font-mono);
 }
+.move-list-actions {
+  margin: var(--s-2) 0 0;
+  font-size: var(--fs-sm);
+}
 .mrow {
   display: grid;
   grid-template-columns: 44px 1fr 1fr;

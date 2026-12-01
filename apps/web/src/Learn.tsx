@@ -16,6 +16,7 @@ import { useAsync, useLiveEval } from './hooks'
 import { evalText } from './labels'
 import { LegalMoveMarker, SQUARE_MARK_COLOR } from './LegalMoveMarker'
 import {
+  CopyOpeningPgn,
   OpeningTrainingMoveTable,
   OpeningTrainingReview,
   PieceMoveBadge,
@@ -53,6 +54,7 @@ import {
   openingAttemptLabel,
   openingMoveDecision,
   openingMoveLoss,
+  openingTrainingPgn,
   requiredOpeningMoves,
   type OpeningTrainingLevel,
 } from './opening-training'
@@ -2234,6 +2236,7 @@ function OpeningBoard({
         <OpeningTrainingReview
           initialFen={game.fens[startedFromVariation ? game.moves.length : 0]!}
           moves={review.moves.slice(startedFromVariation ? game.moves.length : 0)}
+          pgn={openingTrainingPgn(review.moves, side)}
           errors={review.errors.map((error) => ({
             ...error,
             ply: error.ply - (startedFromVariation ? game.moves.length : 0),
@@ -2507,11 +2510,14 @@ function OpeningBoard({
                   </p>
                 )}
                 {(freeMode || level >= 4) && phase === 'playing' && practiceMoveEntries.length > 0 && (
-                  <OpeningTrainingMoveTable
-                    entries={practiceMoveEntries}
-                    showMoveBadges={freeMode && showMoveBadges}
-                    currentEntryId={practiceMoveEntries.filter((entry) => !entry.mistake).at(-1)?.id}
-                  />
+                  <>
+                    <OpeningTrainingMoveTable
+                      entries={practiceMoveEntries}
+                      showMoveBadges={freeMode && showMoveBadges}
+                      currentEntryId={practiceMoveEntries.filter((entry) => !entry.mistake).at(-1)?.id}
+                    />
+                    <CopyOpeningPgn pgn={openingTrainingPgn(allMoves.slice(0, ply), side)} />
+                  </>
                 )}
                 {phase === 'playing' && consecutiveErrors >= 2 && (
                   <button

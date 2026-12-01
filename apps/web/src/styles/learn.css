@@ -689,4 +689,7 @@
   .learn .train-panel .learn-training-moves {
     order: 1;
   }
+  .learn .train-panel .move-list-actions {
+    order: 2;
+  }
 }
