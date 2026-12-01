@@ -9,3 +9,6 @@ allowBuilds:
 
 onlyBuiltDependencies:
   - stockfish
+
+patchedDependencies:
+  react-chessboard@5.12.1: patches/react-chessboard@5.12.1.patch

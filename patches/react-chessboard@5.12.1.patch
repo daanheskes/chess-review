@@ -1,0 +1,79 @@
+diff --git a/dist/index.esm.js b/dist/index.esm.js
+index 10fd27569ecb3dabcb7eed102337612cc7148d1e..59ad3b09e3ebe15e230d3fe60c75b4bd97779dee 100644
+--- a/dist/index.esm.js
++++ b/dist/index.esm.js
+@@ -3294,6 +3294,7 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
+     }
+ 
+     const activatorEvent = event.nativeEvent;
++    let startedDrag = null;
+     const sensorInstance = new Sensor({
+       active: activeRef.current,
+       activeNode,
+@@ -3370,6 +3371,7 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
+             rect: activeRects
+           }
+         };
++        startedDrag = event.active;
+         unstable_batchedUpdates(() => {
+           onDragStart == null ? void 0 : onDragStart(event);
+           setStatus(Status.Initializing);
+@@ -3429,6 +3431,18 @@ const DndContext = /*#__PURE__*/memo(function DndContext(_ref) {
+             }
+           }
+         }
++        // A sensor can end before React commits DragStart and populates sensorContext.
++        // Cancel the already-notified drag so consumers do not retain its ghost.
++        if (!event && startedDrag) {
++          type = Action.DragCancel;
++          event = {
++            activatorEvent,
++            active: startedDrag,
++            collisions: null,
++            delta: { x: 0, y: 0 },
++            over: null
++          };
++        }
+ 
+         activeRef.current = null;
+         unstable_batchedUpdates(() => {
+diff --git a/dist/index.js b/dist/index.js
+index 1ec21ac5279940433213a464505eb4a06f8870d4..c93f2a7e804d989d749da301498c9fe4a308a05b 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -3296,6 +3296,7 @@ const DndContext = /*#__PURE__*/React.memo(function DndContext(_ref) {
+     }
+ 
+     const activatorEvent = event.nativeEvent;
++    let startedDrag = null;
+     const sensorInstance = new Sensor({
+       active: activeRef.current,
+       activeNode,
+@@ -3372,6 +3373,7 @@ const DndContext = /*#__PURE__*/React.memo(function DndContext(_ref) {
+             rect: activeRects
+           }
+         };
++        startedDrag = event.active;
+         reactDom.unstable_batchedUpdates(() => {
+           onDragStart == null ? void 0 : onDragStart(event);
+           setStatus(Status.Initializing);
+@@ -3432,6 +3434,19 @@ const DndContext = /*#__PURE__*/React.memo(function DndContext(_ref) {
+           }
+         }
+ 
++        // A sensor can end before React commits DragStart and populates sensorContext.
++        // Cancel the already-notified drag so consumers do not retain its ghost.
++        if (!event && startedDrag) {
++          type = Action.DragCancel;
++          event = {
++            activatorEvent,
++            active: startedDrag,
++            collisions: null,
++            delta: { x: 0, y: 0 },
++            over: null
++          };
++        }
++
+         activeRef.current = null;
+         reactDom.unstable_batchedUpdates(() => {
+           dispatch({
