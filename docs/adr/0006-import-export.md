@@ -21,9 +21,10 @@ Status: accepted (workstream 6)
   size), `[%eval]` (pawns, or `#N` for a forced mate; none once the game is over) and `[%clk]`, plus a
   short comment for errors and highlights. Any PGN reader can open it; chessreview does not read its
   own annotations back.
-- **Review files** are JSON (`format: "chessreview-review"`, `version: 1`) with the id, the PGN and the
-  review. Import checks the format and analysis version, re-reads the PGN and requires the positions
-  and every move to match it, checks every field's type and the labels against the known set, and
+- **Review files** are JSON (`format: "chessreview-review"`) with the id, the PGN and the review.
+  Version 2 omits positions, headers, win chances and move metadata that can be reconstructed
+  losslessly from the PGN and evaluations. Import still accepts version 1, re-reads the PGN and
+  checks the reconstructed review, every field's type and labels against the known set, and
   recomputes the id from the review's settings. A file from older analysis rules is refused with
   advice to review the game again.
 

@@ -13,7 +13,7 @@ import chess
 os.environ.setdefault("ALLOWED_ORIGINS", "http://localhost:5173")
 
 from server import Handler
-from validation import validate_puzzle, validate_review
+from validation import compact_review_file, validate_puzzle, validate_review
 
 
 def review_fixture():
@@ -77,8 +77,14 @@ class ValidationTests(unittest.TestCase):
         puzzle = puzzle_fixture(review)
         validate_review(review, review["id"], "lichess", "alice")
         validate_puzzle(puzzle, puzzle["id"], "alice", review)
+        compact = compact_review_file(review)
+        validate_review(compact, compact["id"], "lichess", "alice")
+        validate_puzzle(puzzle, puzzle["id"], "alice", compact)
+        self.assertLess(len(json.dumps(compact)), len(json.dumps(review)))
+        self.assertEqual(compact_review_file(compact), compact)
         puzzle["puzzle"] = None
         validate_puzzle(puzzle, puzzle["id"], "alice", review)
+        validate_puzzle(puzzle, puzzle["id"], "alice", compact)
 
     def test_incomplete_or_wrong_review_is_rejected(self):
         original = review_fixture()
@@ -145,6 +151,17 @@ class HandlerTests(unittest.TestCase):
             finally:
                 connection.close()
 
+    def get(self, query, db):
+        with patch("server.connect", return_value=db):
+            connection = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+            try:
+                connection.request("GET", f"/v1/records?{query}")
+                response = connection.getresponse()
+                body = json.loads(response.read())
+                return response.status, body
+            finally:
+                connection.close()
+
     def options(self, origin):
         connection = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
         try:
@@ -162,6 +179,20 @@ class HandlerTests(unittest.TestCase):
         with patch("server.ORIGINS", allowed_origins):
             self.assertEqual(self.options("https://chess-review.xyz"), (200, "https://chess-review.xyz"))
             self.assertEqual(self.options("https://chess-review-cjo.pages.dev"), (403, None))
+
+    def test_compact_responses_are_opt_in_for_old_client_compatibility(self):
+        review = review_fixture()
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.execute.return_value.fetchall.return_value = [("review", review["id"], review)]
+
+        status, compact = self.get("source=lichess&user=alice&after=&format=2", db)
+        self.assertEqual(status, 200)
+        self.assertEqual(compact["items"][0]["value"]["version"], 2)
+
+        status, legacy = self.get("source=lichess&user=alice&after=", db)
+        self.assertEqual(status, 200)
+        self.assertEqual(legacy["items"][0]["value"]["version"], 1)
 
     def test_only_complete_reviews_and_puzzles_with_existing_review_are_inserted(self):
         review = review_fixture()

@@ -145,7 +145,7 @@ export async function syncPlayer(
   let after: string | null = ''
   while (after !== null) {
     const url = new URL('/v1/records', origin)
-    url.search = new URLSearchParams({ source, user, after }).toString()
+    url.search = new URLSearchParams({ source, user, after, format: '2' }).toString()
     const page = pageSchema.parse(await responseJson(await request(url, { cache: 'no-store' })))
     const records = await Promise.all(
       page.items.map(async (item) => {

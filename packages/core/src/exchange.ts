@@ -1,6 +1,8 @@
 import { parseGame } from './pgn'
 import { ANALYSIS_VERSION } from './rules'
 import { reviewKey } from './settings'
+import { sanOf } from './chess-util'
+import { winPercent } from './winchance'
 import { LABELS, PHASES, type Label, type MoveReview, type Review } from './types'
 
 /** Numeric annotation glyphs (PGN standard) for the labels that have one. */
@@ -78,16 +80,46 @@ export function exportPgn(review: Review): string {
 }
 
 /** The JSON a review is exported as and imported from. */
+type CompactMove = Omit<MoveReview, 'ply' | 'color' | 'number' | 'san' | 'uci' | 'bestSan' | 'clockMs'>
+type CompactReview = Omit<
+  Review,
+  'white' | 'black' | 'result' | 'headers' | 'fens' | 'winSeries' | 'moves'
+> & { moves: CompactMove[] }
+
 export interface ReviewFile {
   format: 'chessreview-review'
-  version: 1
+  version: 2
   id: string
   pgn: string
-  review: Review
+  review: CompactReview
 }
 
 export function exportJson(id: string, pgn: string, review: Review): string {
-  const file: ReviewFile = { format: 'chessreview-review', version: 1, id, pgn, review }
+  const compact: CompactReview = {
+    schemaVersion: review.schemaVersion,
+    settings: review.settings,
+    opening: review.opening,
+    eco: review.eco,
+    evals: review.evals,
+    lines: review.lines,
+    moves: review.moves.map((move) => ({
+      bestUci: move.bestUci,
+      winBefore: move.winBefore,
+      winAfter: move.winAfter,
+      loss: move.loss,
+      cpLoss: move.cpLoss,
+      accuracy: move.accuracy,
+      label: move.label,
+      phase: move.phase,
+      gap: move.gap,
+    })),
+    accuracy: review.accuracy,
+    counts: review.counts,
+    phases: review.phases,
+    acpl: review.acpl,
+    ratingEstimate: review.ratingEstimate,
+  }
+  const file: ReviewFile = { format: 'chessreview-review', version: 2, id, pgn, review: compact }
   return JSON.stringify(file)
 }
 
@@ -117,7 +149,8 @@ export async function importJson(text: string): Promise<{ id: string; pgn: strin
   }
   if (!isObj(raw) || raw.format !== 'chessreview-review') fail('it is not a chessreview review')
   const f = raw as Record<string, unknown>
-  if (f.version !== 1) fail('it comes from a newer version of chessreview')
+  if (f.version !== 1 && f.version !== 2) fail('it comes from a newer version of chessreview')
+  const compact = f.version === 2
   if (!isStr(f.pgn) || !isObj(f.review)) fail('it is incomplete')
   const r = f.review as Record<string, unknown>
   if (r.schemaVersion !== ANALYSIS_VERSION) {
@@ -135,10 +168,12 @@ export async function importJson(text: string): Promise<{ id: string; pgn: strin
   const s = r.settings
   if (!isObj(s) || !isNum(s.depth) || !isNum(s.nodes) || !isNum(s.hashMb) || !isStr(s.engine))
     fail('its settings are missing')
-  for (const k of ['white', 'black', 'result', 'opening', 'eco'] as const)
-    if (!isStr(r[k])) fail(`its ${k} is missing`)
-  if (!isObj(r.headers) || !Object.values(r.headers).every(isStr)) fail('its headers are malformed')
-  const fens = r.fens
+  for (const k of ['opening', 'eco'] as const) if (!isStr(r[k])) fail(`its ${k} is missing`)
+  if (!compact) {
+    for (const k of ['white', 'black', 'result'] as const) if (!isStr(r[k])) fail(`its ${k} is missing`)
+    if (!isObj(r.headers) || !Object.values(r.headers).every(isStr)) fail('its headers are malformed')
+  }
+  const fens = compact ? game.fens : r.fens
   const evals = r.evals
   const moves = r.moves
   const n = game.moves.length
@@ -150,26 +185,55 @@ export async function importJson(text: string): Promise<{ id: string; pgn: strin
     !evals.every((e) => isObj(e) && isNum(e.cp) && (e.mate === null || isNum(e.mate)))
   )
     fail('its evaluations are malformed')
-  if (!Array.isArray(r.winSeries) || r.winSeries.length !== n + 1 || !r.winSeries.every(isNum))
+  if (!compact && (!Array.isArray(r.winSeries) || r.winSeries.length !== n + 1 || !r.winSeries.every(isNum)))
     fail('its win chances are malformed')
   if (!Array.isArray(moves) || moves.length !== n) fail('its moves do not match its PGN')
-  ;(moves as unknown[]).forEach((m, i) => {
+  const hydratedMoves = (moves as unknown[]).map((m, i): MoveReview => {
     const g = game.moves[i]!
-    if (!isObj(m) || m.uci !== g.uci || m.san !== g.san || m.ply !== g.ply)
+    if (!isObj(m) || (!compact && (m.uci !== g.uci || m.san !== g.san || m.ply !== g.ply)))
       fail(`move ${i + 1} does not match its PGN`)
     const mv = m as Record<string, unknown>
     if (!LABELS.includes(mv.label as Label) || !PHASES.includes(mv.phase as (typeof PHASES)[number]))
       fail(`move ${i + 1} has an unknown label`)
     for (const k of ['winBefore', 'winAfter', 'loss', 'cpLoss', 'accuracy'] as const)
       if (!isNum(mv[k])) fail(`move ${i + 1} is malformed`)
-    if (!isStr(mv.bestSan) || !isStr(mv.bestUci)) fail(`move ${i + 1} is malformed`)
+    const bestUci = isStr(mv.bestUci) ? mv.bestUci : fail(`move ${i + 1} is malformed`)
+    if (!compact && !isStr(mv.bestSan)) fail(`move ${i + 1} is malformed`)
+    if (!compact) return mv as unknown as MoveReview
+    let bestSan = ''
+    try {
+      if (bestUci) bestSan = sanOf(g.fenBefore, bestUci)
+    } catch {
+      fail(`move ${i + 1} has an invalid best move`)
+    }
+    return {
+      ...(mv as unknown as CompactMove),
+      ply: g.ply,
+      color: g.color,
+      number: g.number,
+      san: g.san,
+      uci: g.uci,
+      bestSan,
+      clockMs: g.clockMs,
+    }
   })
   for (const k of ['accuracy', 'acpl', 'ratingEstimate'] as const) {
     const v = r[k]
     if (!isObj(v) || !isNum(v.white) || !isNum(v.black)) fail(`its ${k} is malformed`)
   }
   if (!isObj(r.counts) || !isObj(r.phases)) fail('its totals are malformed')
-  const review = r as unknown as Review
+  const review = compact
+    ? ({
+        ...r,
+        white: game.headers.White ?? '?',
+        black: game.headers.Black ?? '?',
+        result: game.headers.Result ?? '*',
+        headers: game.headers,
+        fens: game.fens,
+        winSeries: (evals as { cp: number }[]).map((e) => winPercent(e.cp)),
+        moves: hydratedMoves,
+      } as unknown as Review)
+    : (r as unknown as Review)
   const id = await reviewKey(pgn, review.settings)
   if (f.id !== id) fail('its id does not match its game and settings')
   return { id, pgn, review }

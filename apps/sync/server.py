@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import psycopg
 from psycopg.types.json import Jsonb
-from validation import validate_puzzle, validate_review
+from validation import compact_review_file, validate_puzzle, validate_review
 
 MAX_BODY = 1_000_000
 PAGE_SIZE = 20
@@ -110,7 +110,9 @@ class Handler(BaseHTTPRequestHandler):
         source = query.get("source", [""])[0]
         user = query.get("user", [""])[0]
         after = query.get("after", [""])[0]
-        if parts.path != "/v1/records" or source not in ("lichess", "chesscom") or not USERNAME.fullmatch(user) or len(after) > 1024:
+        representation = query.get("format", ["1"])[0]
+        if (parts.path != "/v1/records" or source not in ("lichess", "chesscom")
+                or not USERNAME.fullmatch(user) or len(after) > 1024 or representation not in ("1", "2")):
             self.respond(400, {"error": "Invalid query"})
             return
         try:
@@ -124,7 +126,16 @@ class Handler(BaseHTTPRequestHandler):
                 ).fetchall()
             page = rows[:PAGE_SIZE]
             self.respond(200, {
-                "items": [{"kind": kind, "key": key, "value": value} for kind, key, value in page],
+                "items": [
+                    {
+                        "kind": kind,
+                        "key": key,
+                        "value": compact_review_file(value)
+                        if representation == "2" and kind == "review"
+                        else value,
+                    }
+                    for kind, key, value in page
+                ],
                 "next": f"{page[-1][0]}:{page[-1][1]}" if len(rows) > PAGE_SIZE else None,
             })
         except psycopg.Error:

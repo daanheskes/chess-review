@@ -42,7 +42,7 @@ MOVE = obj({
     "accuracy": NUMBER, "label": LABEL, "phase": PHASE,
     "gap": nullable(NUMBER), "clockMs": nullable(NUMBER),
 })
-REVIEW = obj({
+REVIEW_COMMON = {
     "schemaVersion": {"const": ANALYSIS_VERSION},
     "settings": obj({
         "depth": {"type": "integer", "minimum": 1},
@@ -50,25 +50,37 @@ REVIEW = obj({
         "hashMb": {"type": "integer", "minimum": 1},
         "engine": {"type": "string", "minLength": 1},
     }),
-    "white": STRING, "black": STRING, "result": STRING,
-    "headers": {"type": "object", "additionalProperties": STRING},
     "opening": STRING, "eco": STRING,
-    "fens": array(STRING),
     "evals": array(obj({"cp": NUMBER, "mate": nullable(NUMBER)})),
     "lines": array(array(STRING)),
-    "winSeries": array(NUMBER), "moves": array(MOVE),
     "accuracy": SIDE_NUMBER,
     "counts": obj({"white": COUNTS, "black": COUNTS}),
     "phases": obj({"white": PHASE_VALUES, "black": PHASE_VALUES}),
     "acpl": SIDE_NUMBER, "ratingEstimate": SIDE_NUMBER,
+}
+REVIEW_V1 = obj({
+    **REVIEW_COMMON,
+    "white": STRING, "black": STRING, "result": STRING,
+    "headers": {"type": "object", "additionalProperties": STRING},
+    "fens": array(STRING),
+    "winSeries": array(NUMBER), "moves": array(MOVE),
 })
-REVIEW_FILE = obj({
-    "format": {"const": "chessreview-review"},
-    "version": {"const": 1},
-    "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
-    "pgn": {"type": "string", "minLength": 1},
-    "review": REVIEW,
+COMPACT_MOVE = obj({
+    "bestUci": STRING,
+    "winBefore": NUMBER, "winAfter": NUMBER, "loss": NUMBER, "cpLoss": NUMBER,
+    "accuracy": NUMBER, "label": LABEL, "phase": PHASE, "gap": nullable(NUMBER),
 })
+REVIEW_V2 = obj({**REVIEW_COMMON, "moves": array(COMPACT_MOVE)})
+
+
+def review_file(version, review):
+    return obj({
+        "format": {"const": "chessreview-review"},
+        "version": {"const": version},
+        "id": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "pgn": {"type": "string", "minLength": 1},
+        "review": review,
+    })
 PUZZLE = obj({
     "kind": {"const": "miss"}, "moveIndex": NONNEGATIVE_INTEGER, "fen": STRING,
     "context": nullable(obj({"fen": STRING, "uci": STRING, "san": STRING})),
@@ -92,13 +104,36 @@ PUZZLE_RECORD = obj({
         "lastAt": nullable({"type": "integer", "minimum": 0, "maximum": 9_000_000_000_000_000}),
     }),
 }, optional=("perspective", "kind"))
-REVIEW_VALIDATOR = Draft202012Validator(REVIEW_FILE)
+REVIEW_VALIDATOR = Draft202012Validator({
+    "oneOf": [review_file(1, REVIEW_V1), review_file(2, REVIEW_V2)],
+})
+REVIEW_V1_VALIDATOR = Draft202012Validator(review_file(1, REVIEW_V1))
 PUZZLE_VALIDATOR = Draft202012Validator(PUZZLE_RECORD)
 
 
 def check_schema(validator, value):
     if not validator.is_valid(value):
         raise ValueError("Invalid record structure")
+
+
+def compact_review_file(value):
+    if not REVIEW_V1_VALIDATOR.is_valid(value):
+        return value
+    review = value["review"]
+    derived_review_fields = {"white", "black", "result", "headers", "fens", "winSeries"}
+    derived_move_fields = {"ply", "color", "number", "san", "uci", "bestSan", "clockMs"}
+    compact = {
+        **value,
+        "version": 2,
+        "review": {
+            **{key: item for key, item in review.items() if key not in derived_review_fields},
+            "moves": [
+                {key: item for key, item in move.items() if key not in derived_move_fields}
+                for move in review["moves"]
+            ],
+        },
+    }
+    return compact
 
 
 def validate_review(value, key, source, user):
@@ -112,34 +147,40 @@ def validate_review(value, key, source, user):
     if value["id"] != key or hashlib.sha256(identifier.encode()).hexdigest()[:16] != key:
         raise ValueError("Review key mismatch")
     game = chess.pgn.read_game(io.StringIO(value["pgn"]))
+    compact = value["version"] == 2
     if game is None or game.errors:
         raise ValueError("Invalid PGN")
     headers = game.headers
     site = headers.get("Site", "").lower()
     if (("lichess.org" if source == "lichess" else "chess.com") not in site
             or user not in (headers.get("White", "").lower(), headers.get("Black", "").lower())
-            or review["white"] != headers.get("White", "?")
-            or review["black"] != headers.get("Black", "?")
-            or review["result"] != headers.get("Result", "*")
-            or review["headers"] != dict(headers)):
+            or (not compact and (
+                review["white"] != headers.get("White", "?")
+                or review["black"] != headers.get("Black", "?")
+                or review["result"] != headers.get("Result", "*")
+                or review["headers"] != dict(headers)
+            ))):
         raise ValueError("Review player or game mismatch")
     board = game.board()
     moves = list(game.mainline_moves())
-    if not moves or any(len(review[field]) != len(moves) + 1 for field in ("fens", "evals", "lines", "winSeries")):
+    required_arrays = ("evals", "lines") if compact else ("fens", "evals", "lines", "winSeries")
+    if not moves or any(len(review[field]) != len(moves) + 1 for field in required_arrays):
         raise ValueError("Incomplete analysis")
     if len(review["moves"]) != len(moves):
         raise ValueError("Incomplete analysis")
     for index, move in enumerate(moves):
         actual = review["moves"][index]
-        if (review["fens"][index] != board.fen()
-                or actual["uci"] != move.uci()
-                or actual["san"] != board.san(move)
-                or actual["ply"] != index + 1
-                or actual["color"] != ("w" if board.turn else "b")
-                or actual["number"] != board.fullmove_number):
+        if not compact and (
+            review["fens"][index] != board.fen()
+            or actual["uci"] != move.uci()
+            or actual["san"] != board.san(move)
+            or actual["ply"] != index + 1
+            or actual["color"] != ("w" if board.turn else "b")
+            or actual["number"] != board.fullmove_number
+        ):
             raise ValueError("Review moves do not match PGN")
         board.push(move)
-    if review["fens"][-1] != board.fen():
+    if not compact and review["fens"][-1] != board.fen():
         raise ValueError("Review positions do not match PGN")
 
 
@@ -150,15 +191,31 @@ def validate_puzzle(value, key, user, review_file):
     if value["gameId"] != review_file["id"]:
         raise ValueError("Puzzle review mismatch")
     review = review_file["review"]
-    positions = [f"{user}|{' '.join(fen.split(' ')[:4])}" for fen in review["fens"][:-1]]
+    if review_file["version"] == 2:
+        game = chess.pgn.read_game(io.StringIO(review_file["pgn"]))
+        if game is None or game.errors:
+            raise ValueError("Invalid PGN")
+        board = game.board()
+        positions = []
+        fens = []
+        colors = []
+        for move in game.mainline_moves():
+            fens.append(board.fen())
+            positions.append(f"{user}|{' '.join(board.fen().split(' ')[:4])}")
+            colors.append("w" if board.turn else "b")
+            board.push(move)
+    else:
+        fens = review["fens"][:-1]
+        positions = [f"{user}|{' '.join(fen.split(' ')[:4])}" for fen in fens]
+        colors = [move["color"] for move in review["moves"]]
     if key not in positions:
         raise ValueError("Puzzle position does not belong to review")
     puzzle = value["puzzle"]
     if puzzle is not None:
         index = puzzle["moveIndex"]
         if (index >= len(review["moves"])
-                or puzzle["fen"] != review["fens"][index]
-                or puzzle["color"] != review["moves"][index]["color"]
+                or puzzle["fen"] != fens[index]
+                or puzzle["color"] != colors[index]
                 or key != positions[index]):
             raise ValueError("Puzzle position does not match review")
         board = chess.Board(puzzle["fen"])

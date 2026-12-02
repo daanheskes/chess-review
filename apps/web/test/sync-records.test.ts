@@ -3,6 +3,7 @@ import {
   emptyBook,
   exportJson,
   freshProgress,
+  importJson,
   parseGame,
   positionKey,
   reviewKey,
@@ -93,6 +94,44 @@ function playablePuzzle(puzzle: PuzzleRecord) {
 }
 
 describe('optional public sync', () => {
+  it('exports compact reviews and imports both compact and legacy files losslessly', async () => {
+    const { review } = await fixture()
+    const compactText = exportJson(review.id, review.pgn, review.review)
+    const compact = JSON.parse(compactText) as {
+      version: number
+      review: Record<string, unknown> & { moves: Record<string, unknown>[] }
+    }
+    const legacyText = JSON.stringify({
+      format: 'chessreview-review',
+      version: 1,
+      id: review.id,
+      pgn: review.pgn,
+      review: review.review,
+    })
+
+    expect(compact.version).toBe(2)
+    expect(compactText.length).toBeLessThan(legacyText.length)
+    for (const field of ['white', 'black', 'result', 'headers', 'fens', 'winSeries'])
+      expect(compact.review).not.toHaveProperty(field)
+    expect(compact.review.moves).toMatchObject([
+      { bestUci: expect.any(String) },
+      { bestUci: expect.any(String) },
+    ])
+    for (const field of ['ply', 'color', 'number', 'san', 'uci', 'bestSan', 'clockMs'])
+      expect(compact.review.moves[0]).not.toHaveProperty(field)
+
+    await expect(importJson(compactText)).resolves.toEqual({
+      id: review.id,
+      pgn: review.pgn,
+      review: review.review,
+    })
+    await expect(importJson(legacyText)).resolves.toEqual({
+      id: review.id,
+      pgn: review.pgn,
+      review: review.review,
+    })
+  })
+
   it('selects the deepest stored review regardless of order or engine preference', async () => {
     const quick = (await fixture('quick')).review
     const deep = (await fixture('deep')).review
