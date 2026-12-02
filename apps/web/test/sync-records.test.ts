@@ -12,7 +12,7 @@ import {
   type PuzzleRecord,
 } from '@chessreview/core'
 import { describe, expect, it } from 'vitest'
-import { memoryStore, summarize } from '../src/services/storage'
+import { memoryStore, packReview, summarize } from '../src/services/storage'
 import { syncPlayer } from '../src/services/sync-records'
 import { bestReviews } from '../src/services/review-depth'
 
@@ -94,6 +94,35 @@ function playablePuzzle(puzzle: PuzzleRecord) {
 }
 
 describe('optional public sync', () => {
+  it('packs local reviews without duplicate summaries and keeps lines needed for tactical explanations', async () => {
+    const gamePgn = '[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *'
+    const { review: stored } = await fixture('quick', gamePgn)
+    stored.review.lines = [
+      ['e2e4', 'e7e5', 'g1f3'],
+      ['e7e5', 'g1f3', 'b8c6'],
+      ['g1f3', 'b8c6', 'f1b5'],
+      ['b8c6', 'f1b5', 'a7a6'],
+      [],
+    ]
+    stored.review.moves[1]!.label = 'Mistake'
+    stored.review.moves[1]!.loss = 12.34567
+    stored.review.accuracy.white = 52.29967635676993
+    const packed = packReview(stored)
+
+    expect(packed.storageVersion).toBe(3)
+    expect(packed).not.toHaveProperty('summary')
+    expect(packed.review.lines).toEqual(['e2e4', 'e7e5 g1f3 b8c6', 'g1f3 b8c6 f1b5', 'b8c6', ''])
+    expect(packed.review.moves[1]![3]).toBe(12.35)
+    expect(packed.review.accuracy.white).toBe(52.3)
+    expect(JSON.stringify(packed).length).toBeLessThan(
+      JSON.stringify({
+        ...stored,
+        storageVersion: 2,
+        review: JSON.parse(exportJson(stored.id, stored.pgn, stored.review)).review,
+      }).length,
+    )
+  })
+
   it('exports compact reviews and imports both compact and legacy files losslessly', async () => {
     const { review } = await fixture()
     const compactText = exportJson(review.id, review.pgn, review.review)

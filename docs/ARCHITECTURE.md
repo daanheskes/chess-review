@@ -80,6 +80,14 @@ can act on, and a crashed worker is replaced and its task retried once. Because 
 memory ran short, the pool then runs with one worker fewer, and its starting size respects
 `navigator.deviceMemory`.
 
+Local reviews use a compact storage format: move fields are packed, fractional review values are
+rounded to two decimals, and list summaries are derived from evaluations and accuracy. Full engine
+lines are kept before and after moves eligible for tactical explanations; elsewhere only the first
+move is retained. When a longer best line is needed while viewing a move, the live engine searches
+that position again, so its line can differ from the original review. Puzzle verification stores its
+own deeper line. Existing local reviews migrate at startup; review-file versions 1 and 2 remain
+readable. Export and sync use the existing version 2 file format, including the lines still available.
+
 A service worker (`apps/web/sw/`, generated per build by `scripts/precache.mjs`) caches the whole build,
 so a pasted PGN can be reviewed offline. A new version waits until the user chooses to reload into it.
 See `docs/adr/0007-offline-and-low-end-devices.md`.

@@ -218,6 +218,13 @@ export function ReviewView({
   const fen = exploreFen ?? (bestShown ? review.fens[ply - 1]! : review.fens[ply]!)
   const positionCheck = checkStatus(fen)
   const { live, last, thinking } = useLiveEval(exploreFen)
+  const savedLine = ply > 0 ? (review.lines[ply - 1] ?? []) : []
+  const needsLine =
+    active && !exploring && move && move.bestUci && move.bestUci !== move.uci && savedLine.length < 2
+  const refreshedLine = useLiveEval(needsLine ? review.fens[ply - 1]! : null)
+  const liveLine = !refreshedLine.error && refreshedLine.live?.line.length ? refreshedLine.live.line : null
+  const bestLine =
+    needsLine && liveLine ? liveLine : savedLine.length ? savedLine : move?.bestUci ? [move.bestUci] : []
 
   const tactic = useMemo(() => (ply > 0 ? explainReviewMove(review, ply - 1) : null), [review, ply])
   const overlay = overlayFor(tactic, fen)
@@ -715,6 +722,10 @@ export function ReviewView({
                         review={review}
                         mySide={mySide}
                         ply={ply}
+                        bestLine={bestLine}
+                        lineThinking={!!needsLine && refreshedLine.thinking}
+                        lineError={needsLine ? refreshedLine.error : null}
+                        liveLine={!!needsLine && !!liveLine}
                         bestShown={bestShown}
                         onToggleBest={toggleBestAlternative}
                         onExplore={startExploring}
@@ -878,6 +889,10 @@ function Commentary({
   review,
   mySide,
   ply,
+  bestLine,
+  lineThinking,
+  lineError,
+  liveLine,
   bestShown,
   onToggleBest,
   onExplore,
@@ -890,6 +905,10 @@ function Commentary({
   review: Review
   mySide: Side | null
   ply: number
+  bestLine: string[]
+  lineThinking: boolean
+  lineError: unknown
+  liveLine: boolean
   bestShown: boolean
   onToggleBest: () => void
   onExplore: (x: Exploration) => void
@@ -955,15 +974,17 @@ function Commentary({
             </span>
           </div>
           {move.loss > 0.5 && <Swing move={move} />}
-          {move.bestUci && move.bestUci !== move.uci && (review.lines[ply - 1]?.length ?? 0) > 0 && (
+          {move.bestUci && move.bestUci !== move.uci && bestLine.length > 0 && (
             <div className="bestline">
-              <span className="muted">Best line</span>
+              <span className="muted">{liveLine ? 'Live engine line' : 'Best line'}</span>
               <MoveChips
                 fen={review.fens[ply - 1]!}
-                line={review.lines[ply - 1]!.slice(0, 8)}
+                line={bestLine.slice(0, 8)}
                 label="Best line"
-                onPick={(i) => onExplore(explore(review.fens[ply - 1]!, review.lines[ply - 1], i + 1))}
+                onPick={(i) => onExplore(explore(review.fens[ply - 1]!, bestLine, i + 1))}
               />
+              {lineThinking && <span className="muted">Calculating line…</span>}
+              {!!lineError && <span className="error">Could not calculate the live line.</span>}
             </div>
           )}
           {tactic && tactic.line.length > 0 && (

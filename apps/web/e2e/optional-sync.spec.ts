@@ -195,7 +195,7 @@ test('shows the deepest review and offers upgrades for a shallower one', async (
         })
       }, records[1]!.key),
     )
-    .toEqual({ storageVersion: 2, hasFens: false, moveHasSan: false })
+    .toEqual({ storageVersion: 3, hasFens: false, moveHasSan: false })
   await page.locator('.gamerow').click()
   await expect(page).toHaveURL(new RegExp(records[1]!.key))
   await expect(page.getByText('Review done on Quick depth.')).toHaveCount(0)
@@ -292,5 +292,5 @@ test('compacts existing full reviews in IndexedDB on startup', async ({ page }) 
         id,
       ),
     )
-    .toEqual({ storageVersion: 2, hasFens: false })
+    .toEqual({ storageVersion: 3, hasFens: false })
 })
