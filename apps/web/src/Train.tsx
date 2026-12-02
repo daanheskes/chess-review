@@ -12,7 +12,7 @@ import {
   type PuzzleRecord,
   withPool,
 } from '@chessreview/core'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './AppHeader'
 import { explore, fenOf, lineMoves, play, stepTo, targets, type Exploration } from './explore'
 import { useAsync, useLiveEval } from './hooks'
@@ -295,6 +295,8 @@ function Session({
   // Moved on with each answer, so the day's count and what is due follow the clock.
   const [now, setNow] = useState(() => Date.now())
   const [asked, setAsked] = useState<ReadonlySet<string>>(new Set())
+  const puzzleContainer = useRef<HTMLDivElement>(null)
+  const showNextBoard = useRef(false)
 
   useEffect(() => {
     let stale = false
@@ -352,6 +354,20 @@ function Session({
   const current = records?.find((r) => r.id === currentId) ?? null
   const replayRecord = records?.find((r) => r.id === replayId && r.puzzle !== null) ?? null
 
+  useLayoutEffect(() => {
+    if (!showNextBoard.current) return
+    showNextBoard.current = false
+    const board = puzzleContainer.current?.querySelector<HTMLElement>('.boardcol')
+    const stage = puzzleContainer.current?.querySelector<HTMLElement>('.train-stage')
+    if (!board || !stage) return
+    const bounds = board.getBoundingClientRect()
+    if (bounds.top < 0 || bounds.bottom > window.innerHeight)
+      (stage.getBoundingClientRect().height <= window.innerHeight ? stage : board).scrollIntoView({
+        block: 'start',
+        behavior: 'instant',
+      })
+  }, [currentId])
+
   const answered = async (record: PuzzleRecord, correct: boolean) => {
     const next = await (await getPuzzleService()).answer(record, correct)
     setNow(Date.now())
@@ -360,10 +376,10 @@ function Session({
   const next = () => {
     if (!records || !current) return
     const skip = new Set(asked).add(current.id)
+    const nextId = pickNext(withTactic(withPool(records, 'miss'), tactic, perspective), Date.now(), skip)?.id
+    showNextBoard.current = nextId !== undefined && window.matchMedia('(max-width: 920px)').matches
     setAsked(skip)
-    setChosen({
-      id: pickNext(withTactic(withPool(records, 'miss'), tactic, perspective), Date.now(), skip)?.id ?? null,
-    })
+    setChosen({ id: nextId ?? null })
   }
 
   const stats = poolRecords ? summarize(poolRecords, now) : null
@@ -424,7 +440,7 @@ function Session({
           </p>
         )}
         {day && day.target > 0 && <DayStrip done={day.done} target={day.target} />}
-        <div>
+        <div ref={puzzleContainer}>
           {records === null ? (
             <p className="muted">Reading your puzzles…</p>
           ) : current ? (
