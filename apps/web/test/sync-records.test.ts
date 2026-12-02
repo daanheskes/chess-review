@@ -17,8 +17,8 @@ import { bestReviews } from '../src/services/review-depth'
 
 const pgn = '[Site "https://lichess.org/example"]\n[White "Alice"]\n[Black "Bob"]\n[Result "*"]\n\n1. e4 e5 *'
 
-async function fixture(preset: PresetName = 'quick') {
-  const game = parseGame(pgn)
+async function fixture(preset: PresetName = 'quick', gamePgn = pgn) {
+  const game = parseGame(gamePgn)
   const settings = settingsFor(preset, 'test-engine')
   const review = buildReview(
     game,
@@ -26,7 +26,7 @@ async function fixture(preset: PresetName = 'quick') {
     emptyBook,
     settings,
   )
-  const id = await reviewKey(pgn, settings)
+  const id = await reviewKey(gamePgn, settings)
   const puzzle: PuzzleRecord = {
     id: `alice|${positionKey(game.fens[0]!)}`,
     player: 'alice',
@@ -38,7 +38,7 @@ async function fixture(preset: PresetName = 'quick') {
     puzzle: null,
     progress: freshProgress(),
   }
-  return { review: { id, pgn, review, summary: summarize(review), createdAt: 1 }, puzzle }
+  return { review: { id, pgn: gamePgn, review, summary: summarize(review), createdAt: 1 }, puzzle }
 }
 
 function fakeServer() {
@@ -180,6 +180,42 @@ describe('optional public sync', () => {
     await a.putPuzzles([{ ...puzzle, progress: { ...puzzle.progress, lastAt: 100 } }])
     await sync(a)
     expect(await a.allPuzzles()).toEqual([newer])
+  })
+
+  it('imports a server page before notifying the game list', async () => {
+    const store = memoryStore()
+    const first = await fixture()
+    const second = await fixture('quick', pgn.replace('[Result "*"]', '[Event "Another game"]\n[Result "*"]'))
+    let changes = 0
+    const server: typeof fetch = async () =>
+      Response.json({
+        items: [
+          {
+            kind: 'review',
+            key: first.review.id,
+            value: JSON.parse(exportJson(first.review.id, first.review.pgn, first.review.review)),
+          },
+          {
+            kind: 'review',
+            key: second.review.id,
+            value: JSON.parse(exportJson(second.review.id, second.review.pgn, second.review.review)),
+          },
+        ],
+        next: null,
+      })
+
+    await syncPlayer(
+      store,
+      'http://127.0.0.1:8765',
+      'lichess',
+      'alice',
+      new AbortController().signal,
+      () => changes++,
+      server,
+    )
+
+    expect(await store.allReviews()).toHaveLength(2)
+    expect(changes).toBe(1)
   })
 
   it('leaves local data available if the server is offline', async () => {

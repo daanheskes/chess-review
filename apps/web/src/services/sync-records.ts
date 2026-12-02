@@ -147,33 +147,46 @@ export async function syncPlayer(
     const url = new URL('/v1/records', origin)
     url.search = new URLSearchParams({ source, user, after }).toString()
     const page = pageSchema.parse(await responseJson(await request(url, { cache: 'no-store' })))
-    for (const item of page.items) {
-      if (item.kind === 'review') {
-        if (reviewVersionSchema.parse(item.value).review.schemaVersion !== ANALYSIS_VERSION) {
-          incompatible++
-          continue
+    const records = await Promise.all(
+      page.items.map(async (item) => {
+        if (item.kind === 'review') {
+          if (reviewVersionSchema.parse(item.value).review.schemaVersion !== ANALYSIS_VERSION) {
+            return { kind: 'incompatible' as const }
+          }
+          const imported = await importJson(JSON.stringify(item.value))
+          const { id, pgn } = imported
+          const review = reviewSchema.parse(imported.review)
+          const headers = parseGame(pgn).headers
+          if (
+            id !== item.key ||
+            !belongsToPlayer(pgn, source, user) ||
+            review.white !== (headers.White ?? '?') ||
+            review.black !== (headers.Black ?? '?')
+          )
+            throw new Error('The server returned a review for a different game or player.')
+          const stored: StoredReview = { id, pgn, review, summary: summarize(review), createdAt: Date.now() }
+          return { kind: 'review' as const, value: stored }
+        } else {
+          const puzzle = puzzleSchema.parse(item.value)
+          if (puzzle.id !== item.key || puzzle.player !== user || !puzzle.id.startsWith(`${user}|`))
+            throw new Error('The server returned a puzzle for a different player.')
+          return { kind: 'puzzle' as const, value: puzzle }
         }
-        const imported = await importJson(JSON.stringify(item.value))
-        const { id, pgn } = imported
-        const review = reviewSchema.parse(imported.review)
-        const headers = parseGame(pgn).headers
-        if (
-          id !== item.key ||
-          !belongsToPlayer(pgn, source, user) ||
-          review.white !== (headers.White ?? '?') ||
-          review.black !== (headers.Black ?? '?')
-        )
-          throw new Error('The server returned a review for a different game or player.')
-        const stored: StoredReview = { id, pgn, review, summary: summarize(review), createdAt: Date.now() }
-        remoteReviews.set(id, stored)
-        if (await store.putReviewIfMissing(stored)) changed()
+      }),
+    )
+    const pageReviews: StoredReview[] = []
+    for (const record of records) {
+      if (record.kind === 'incompatible') {
+        incompatible++
+      } else if (record.kind === 'review') {
+        remoteReviews.set(record.value.id, record.value)
+        pageReviews.push(record.value)
       } else {
-        const puzzle = puzzleSchema.parse(item.value)
-        if (puzzle.id !== item.key || puzzle.player !== user || !puzzle.id.startsWith(`${user}|`))
-          throw new Error('The server returned a puzzle for a different player.')
-        remotePuzzles.set(puzzle.id, puzzle)
+        remotePuzzles.set(record.value.id, record.value)
       }
     }
+    const inserted = await Promise.all(pageReviews.map((review) => store.putReviewIfMissing(review)))
+    if (inserted.some(Boolean)) changed()
     if (page.next !== null && page.next <= after) throw new Error('The server returned an invalid cursor.')
     after = page.next
   }
