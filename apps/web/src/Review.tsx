@@ -811,9 +811,7 @@ function ReviewIntro({
   }
   const side = (s: Side) => {
     const name = review[s]
-    const elo = headerElo(review.headers[s === 'white' ? 'WhiteElo' : 'BlackElo'])
-    const est = review.ratingEstimate[s]
-    const diff = elo === null ? null : est - elo
+    const est = Math.round(review.ratingEstimate[s] / 50) * 50
     const counts = review.counts[s]
     return (
       <section key={s} className={`intro-side ${s}`} aria-label={`${name} moves`}>
@@ -826,13 +824,6 @@ function ReviewIntro({
         </ul>
         <div className="intro-rating">
           <span className="intro-est nums">{est}</span>
-          {diff !== null && Math.abs(diff) >= 10 && (
-            <span className={`nums ${diff > 0 ? 'up' : 'down'}`}>
-              {diff > 0 ? '+' : '−'}
-              {Math.abs(diff)}
-              <span className="vs"> vs rating</span>
-            </span>
-          )}
         </div>
       </section>
     )

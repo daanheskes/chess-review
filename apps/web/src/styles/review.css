@@ -223,12 +223,6 @@
   font: 600 1.125rem / 1.2 var(--font-mono);
   letter-spacing: -0.03em;
 }
-.intro-rating .up {
-  color: var(--won);
-}
-.intro-rating .down {
-  color: var(--lost);
-}
 .intro > .primary {
   flex: none;
   margin-block: var(--s-2);
@@ -287,9 +281,6 @@
   }
   .intro-rating {
     column-gap: var(--s-2);
-  }
-  .intro-rating .vs {
-    display: none;
   }
   .intro-counts {
     gap: 2px;
