@@ -118,7 +118,7 @@ async function loadGames(q: Query, preset: PresetName, engineId: string): Promis
   }
   const service = await getReviewService()
   const ids = await Promise.all(games.map((g) => service.idFor(g.pgn, preset, engineId)))
-  const best = bestReviews(await service.allReviews())
+  const best = bestReviews(await service.reviewMetadata())
   const rows = games.map((game, i) => {
     const stored = best.get(game.pgn.trim())
     return { game, id: stored?.id ?? ids[i]!, summary: stored?.summary ?? null }
@@ -247,16 +247,17 @@ function SearchForm({
                 : 'Your chess.com username, e.g. hikaru'
             }
           />
-          <button
-            type="button"
-            className="history-toggle"
-            aria-label="Show all searched names"
-            aria-expanded={historyView !== 'closed' && matches.length > 0}
-            disabled={history.length === 0}
-            onClick={() => setHistoryView(historyView === 'all' ? 'closed' : 'all')}
-          >
-            <HistoryChevron />
-          </button>
+          {history.length > 1 && (
+            <button
+              type="button"
+              className="history-toggle"
+              aria-label="Show all searched names"
+              aria-expanded={historyView !== 'closed' && matches.length > 0}
+              onClick={() => setHistoryView(historyView === 'all' ? 'closed' : 'all')}
+            >
+              <HistoryChevron />
+            </button>
+          )}
           {historyView !== 'closed' && matches.length > 0 && (
             <HistoryList
               entries={matches}
@@ -331,7 +332,7 @@ export function Home() {
       ? null
       : `${gamesKey}|summaries|${queue.completed}|${sync.revision}|${JSON.stringify(ids)}`
   const summaries = useAsync(summaryKey, async () =>
-    bestReviews(await (await getReviewService()).allReviews()),
+    bestReviews(await (await getReviewService()).reviewMetadata()),
   )
   const rows =
     data?.rows.map((r) => {
@@ -382,7 +383,7 @@ export function Home() {
     setOpenError('')
     try {
       const service = await getReviewService()
-      const stored = bestReviews(await service.allReviews()).get(pgnText.trim())
+      const stored = bestReviews(await service.reviewMetadata()).get(pgnText.trim())
       const id = stored?.id ?? (await service.start(pgnText, preset, engineId))
       openReview(
         id,

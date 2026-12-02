@@ -342,6 +342,7 @@ test('the same name on both platforms can be forgotten separately', async ({ pag
   await expect(history.locator('li')).toHaveCount(2)
   await history.getByRole('button', { name: 'Forget Alice on Lichess' }).click()
   await expect(history.locator('li')).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Show all searched names' })).toHaveCount(0)
   await history.getByRole('button', { name: 'alice chess.com' }).click()
   await expect(page.locator('#user')).toHaveValue('alice')
   await expect(page.getByRole('radio', { name: 'chess.com' })).toBeChecked()

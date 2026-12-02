@@ -148,6 +148,10 @@ export class ReviewService {
     return this.deps.store.allReviews()
   }
 
+  reviewMetadata() {
+    return this.deps.store.reviewMetadata()
+  }
+
   /** Makes sure the review for `id` is running, finished or known to be missing, and returns its state. */
   async open(id: string): Promise<JobState> {
     const live = this.jobs.get(id)

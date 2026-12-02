@@ -190,12 +190,22 @@ export async function syncPlayer(
     if (page.next !== null && page.next <= after) throw new Error('The server returned an invalid cursor.')
     after = page.next
   }
-  const reviews = (await store.allReviews()).filter((r) => belongsToPlayer(r.pgn, source, user))
+  const reviews = (await store.reviewMetadata()).filter((r) => belongsToPlayer(r.pgn, source, user))
   const reviewsById = new Map(reviews.map((r) => [r.id, r]))
+  const loadedReviews = new Map<string, Promise<StoredReview | undefined>>()
+  const getLocalReview = (id: string) => {
+    let review = loadedReviews.get(id)
+    if (!review) {
+      review = store.getReview(id)
+      loadedReviews.set(id, review)
+    }
+    return review
+  }
   const eligibleRemotePuzzles = [...remotePuzzles.values()].filter((p) => reviewsById.has(p.gameId))
   for (const record of eligibleRemotePuzzles) {
     if (!record.puzzle) continue
-    const stored = reviewsById.get(record.gameId)!
+    const stored = await getLocalReview(record.gameId)
+    if (!stored) throw new Error('A local review disappeared during sync.')
     const puzzle = record.puzzle
     if (
       stored.review.fens[puzzle.moveIndex] !== puzzle.fen ||
@@ -222,14 +232,16 @@ export async function syncPlayer(
   for (const [game, review] of bestReviews(reviews)) {
     const remote = remoteBest.get(game)
     if (!remote || compareDepth(review.review.settings, remote.review.settings) > 0) {
+      const stored = await getLocalReview(review.id)
+      if (!stored) throw new Error('A local review disappeared during sync.')
       const result = await put(
         'review',
-        review.id,
-        JSON.parse(exportJson(review.id, review.pgn, review.review)),
+        stored.id,
+        JSON.parse(exportJson(stored.id, stored.pgn, stored.review)),
       )
       if (result.stored !== false) {
-        remoteReviews.set(review.id, review)
-        remoteBest.set(game, review)
+        remoteReviews.set(stored.id, stored)
+        remoteBest.set(game, stored)
       }
     }
   }

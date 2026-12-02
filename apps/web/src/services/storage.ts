@@ -1,9 +1,12 @@
 import { openDB, type DBSchema } from 'idb'
 import {
   ANALYSIS_VERSION,
+  exportJson,
+  importJson,
   type PresetName,
   type PuzzleRecord,
   type Review,
+  type ReviewFile,
   type Sides,
 } from '@chessreview/core'
 
@@ -17,6 +20,14 @@ export interface StoredReview {
   id: string
   pgn: string
   review: Review
+  summary: Summary
+  createdAt: number
+}
+
+export interface StoredReviewMetadata {
+  id: string
+  pgn: string
+  review: Pick<Review, 'schemaVersion' | 'settings'>
   summary: Summary
   createdAt: number
 }
@@ -38,6 +49,8 @@ export interface ReviewStore {
   summaries(ids: readonly string[]): Promise<Map<string, Summary>>
   /** Every stored review, for statistics across games. */
   allReviews(): Promise<StoredReview[]>
+  /** Lightweight review fields for selecting the best review without hydrating every game. */
+  reviewMetadata(): Promise<StoredReviewMetadata[]>
   getRequest(id: string): Promise<StoredRequest | undefined>
   /** Requests still waiting to finish, e.g. a batch interrupted by closing the tab. */
   allRequests(): Promise<StoredRequest[]>
@@ -84,6 +97,7 @@ export function memoryStore(): ReviewStore {
     summaries: async (ids) =>
       new Map(ids.flatMap((id) => (reviews.has(id) ? [[id, reviews.get(id)!.summary] as const] : []))),
     allReviews: async () => [...reviews.values()],
+    reviewMetadata: async () => [...reviews.values()].map(metadataOf),
     getRequest: async (id) => requests.get(id),
     allRequests: async () => [...requests.values()],
     putRequest: async (r) => void requests.set(r.id, r),
@@ -107,9 +121,52 @@ export function memoryStore(): ReviewStore {
 }
 
 interface Schema extends DBSchema {
-  reviews: { key: string; value: StoredReview }
+  reviews: { key: string; value: PersistedReview }
   requests: { key: string; value: StoredRequest }
   puzzles: { key: string; value: PuzzleRecord }
+}
+
+interface CompactStoredReview extends Omit<StoredReview, 'review'> {
+  storageVersion: 2
+  review: ReviewFile['review']
+}
+
+type PersistedReview =
+  CompactStoredReview | (Omit<StoredReview, 'review'> & { storageVersion?: never; review: Review })
+
+function compactReview(r: StoredReview): CompactStoredReview {
+  const file = JSON.parse(exportJson(r.id, r.pgn, r.review)) as ReviewFile
+  return {
+    id: r.id,
+    pgn: r.pgn,
+    review: file.review,
+    summary: r.summary,
+    createdAt: r.createdAt,
+    storageVersion: 2,
+  }
+}
+
+async function hydrateReview(r: PersistedReview): Promise<StoredReview> {
+  if (r.storageVersion !== 2) return r
+  const file: ReviewFile = {
+    format: 'chessreview-review',
+    version: 2,
+    id: r.id,
+    pgn: r.pgn,
+    review: r.review,
+  }
+  const hydrated = await importJson(JSON.stringify(file))
+  return { id: r.id, pgn: r.pgn, review: hydrated.review, summary: r.summary, createdAt: r.createdAt }
+}
+
+function metadataOf(r: PersistedReview | StoredReview): StoredReviewMetadata {
+  return {
+    id: r.id,
+    pgn: r.pgn,
+    review: { schemaVersion: r.review.schemaVersion, settings: r.review.settings },
+    summary: r.summary,
+    createdAt: r.createdAt,
+  }
 }
 
 /** IndexedDB-backed store. */
@@ -124,12 +181,15 @@ export async function indexedDbStore(name = 'chessreview'): Promise<ReviewStore>
     },
   })
   return {
-    getReview: (id) => db.get('reviews', id),
-    putReview: async (r) => void (await db.put('reviews', r)),
+    getReview: async (id) => {
+      const r = await db.get('reviews', id)
+      return r ? hydrateReview(r) : undefined
+    },
+    putReview: async (r) => void (await db.put('reviews', compactReview(r))),
     putReviewIfMissing: async (r) => {
       const tx = db.transaction('reviews', 'readwrite')
       const exists = (await tx.store.getKey(r.id)) !== undefined
-      if (!exists) await tx.store.put(r)
+      if (!exists) await tx.store.put(compactReview(r))
       await tx.done
       return !exists
     },
@@ -142,7 +202,8 @@ export async function indexedDbStore(name = 'chessreview'): Promise<ReviewStore>
       }
       return out
     },
-    allReviews: () => db.getAll('reviews'),
+    allReviews: async () => Promise.all((await db.getAll('reviews')).map(hydrateReview)),
+    reviewMetadata: async () => (await db.getAll('reviews')).map(metadataOf),
     getRequest: (id) => db.get('requests', id),
     allRequests: () => db.getAll('requests'),
     putRequest: async (r) => void (await db.put('requests', r)),
@@ -150,7 +211,11 @@ export async function indexedDbStore(name = 'chessreview'): Promise<ReviewStore>
     pruneStale: async () => {
       const tx = db.transaction('reviews', 'readwrite')
       for (let c = await tx.store.openCursor(); c; c = await c.continue()) {
-        if (c.value.review.schemaVersion !== ANALYSIS_VERSION) await c.delete()
+        if (c.value.review.schemaVersion !== ANALYSIS_VERSION) {
+          await c.delete()
+        } else if (c.value.storageVersion !== 2) {
+          await c.update(compactReview(c.value))
+        }
       }
       await tx.done
     },

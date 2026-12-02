@@ -1,5 +1,5 @@
 import { ANALYSIS_VERSION, PRESETS, type PresetName, type ReviewSettings } from '@chessreview/core'
-import type { StoredReview } from './storage'
+import type { StoredReviewMetadata } from './storage'
 
 export function compareDepth(
   a: Pick<ReviewSettings, 'depth' | 'nodes'>,
@@ -14,8 +14,10 @@ export function presetFor(settings: Pick<ReviewSettings, 'depth' | 'nodes'>): Pr
   )
 }
 
-export function bestReviews(reviews: readonly StoredReview[]): Map<string, StoredReview> {
-  const best = new Map<string, StoredReview>()
+type ReviewDepthCandidate = Pick<StoredReviewMetadata, 'id' | 'pgn' | 'review' | 'summary'>
+
+export function bestReviews<T extends ReviewDepthCandidate>(reviews: readonly T[]): Map<string, T> {
+  const best = new Map<string, T>()
   for (const review of reviews) {
     if (review.review.schemaVersion !== ANALYSIS_VERSION) continue
     const game = review.pgn.trim()
