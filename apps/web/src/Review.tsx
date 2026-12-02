@@ -4,6 +4,7 @@ import {
   explainReviewMove,
   formatClock,
   formatSpent,
+  headerElo,
   timeReport,
   moveName,
   PRESETS,
@@ -175,12 +176,14 @@ export function ReviewView({
   const [picked, setPicked] = useState<string | null>(null)
   const [hoveredSquare, setHoveredSquare] = useState<string | null>(null)
   const [marked, setMarked] = useState<{ fen: string; squares: string[] } | null>(null)
+  const [intro, setIntro] = useState(!embedded && initialPly === 0)
   const prefs = usePrefs()
   const sq = BOARDS[prefs.board]
   const orientation = flipped ? 'black' : 'white'
   const n = review.fens.length - 1
 
   const goto = (p: number) => {
+    setIntro(false)
     setPly(Math.max(0, Math.min(n, p)))
     setShowBestAlternative(false)
     setExploring(null)
@@ -189,6 +192,7 @@ export function ReviewView({
     setTab('moves')
   }
   const startExploring = (x: Exploration) => {
+    setIntro(false)
     setExploring(x)
     setShowBestAlternative(false)
     setPicked(null)
@@ -443,140 +447,143 @@ export function ReviewView({
 
         <div className="stage">
           <section className="boardcol" aria-label="Board">
-            <PlayerTag
-              name={review[top]}
-              rating={rating(top)}
-              side={top}
-              clock={clockOf(top)}
-              active={turn === top[0]}
-            />
-            <div className="board-row">
-              <EvalBar win={win} evalLabel={evalLabel} orientation={orientation} />
-              {/* Screen readers get the position in words; the drawn board (which can be dragged on to
+            <div className="boardwrap">
+              <PlayerTag
+                name={review[top]}
+                rating={rating(top)}
+                side={top}
+                clock={clockOf(top)}
+                active={turn === top[0]}
+              />
+              <div className="board-row">
+                <EvalBar win={win} evalLabel={evalLabel} orientation={orientation} />
+                {/* Screen readers get the position in words; the drawn board (which can be dragged on to
                 explore) is hidden from them. Keyboard users step through the game with the move list. */}
-              <div className="board" role="group" aria-label={`Board. ${describePosition(fen)}`}>
-                <div>
-                  <VisibleChessboard
-                    active={active}
-                    options={{
-                      position: fen,
-                      boardOrientation: orientation,
-                      pieces: NAMED_PIECES,
-                      allowDragging: true,
-                      dropSquareStyle: { boxShadow: 'none' },
-                      onPieceDrag: ({ piece, square }) => {
-                        const mine = square !== null && piece.pieceType[0] === turn
-                        setPicked(mine ? square : null)
-                      },
-                      onPieceDragCancel: () => {
-                        setPicked(null)
-                        setHoveredSquare(null)
-                      },
-                      onPieceDrop: ({ sourceSquare, targetSquare }) => {
-                        const valid = targetSquare !== null && tryMove(sourceSquare, targetSquare)
-                        setPicked(targetSquare === sourceSquare ? sourceSquare : null)
-                        setHoveredSquare(null)
-                        return valid
-                      },
-                      onMouseOverSquare: ({ square }) => setHoveredSquare(square),
-                      onMouseOutSquare: ({ square }) => {
-                        setHoveredSquare((current) => (current === square ? null : current))
-                      },
-                      onSquareMouseDown: ({ piece, square }, event) => {
-                        if (event.button !== 0) return
-                        const mine = piece && piece.pieceType[0] === turn
-                        if (mine) setPicked(square)
-                      },
-                      onSquareClick: ({ piece, square }) => {
-                        if (picked && dots.includes(square) && tryMove(picked, square)) return
-                        const mine = piece && piece.pieceType[0] === turn
-                        if (mine && square !== picked) setPicked(square)
-                        else if (!mine) setPicked(null)
-                      },
-                      onSquareRightClick: ({ square }) => {
-                        setMarked((current) => {
-                          const squares = current?.fen === fen ? current.squares : []
-                          return {
-                            fen,
-                            squares: squares.includes(square)
-                              ? squares.filter((s) => s !== square)
-                              : [...squares, square],
-                          }
-                        })
-                      },
-                      allowDrawingArrows: true,
-                      clearArrowsOnClick: true,
-                      clearArrowsOnPositionChange: true,
-                      animationDurationInMs: reducedMotion() ? 0 : 160,
-                      lightSquareStyle: { backgroundColor: sq.light },
-                      darkSquareStyle: { backgroundColor: sq.dark },
-                      arrows,
-                      squareRenderer: ({ piece, square, children }) => {
-                        const hl = lastSquares.includes(square)
-                        const showBadge = badge && square === badge.uci.slice(2, 4)
-                        const ring = overlay.rings.includes(square)
-                        const dot = dots.includes(square)
-                        const capture = dot && piece !== null && piece.pieceType[0] !== turn
-                        const targetHovered = dot && hoveredSquare === square
-                        const mark = marked?.fen === fen && marked.squares.includes(square)
-                        const kingCheck =
-                          piece?.pieceType[1] === 'K' && piece.pieceType[0] === turn ? positionCheck : null
-                        return (
-                          <div
-                            data-ring={ring || undefined}
-                            data-mark={mark || undefined}
-                            data-king-check={kingCheck ?? undefined}
-                            style={{
-                              width: '100%',
-                              height: '100%',
-                              position: 'relative',
-                              backgroundColor: mark
-                                ? SQUARE_MARK_COLOR
-                                : targetHovered
-                                  ? LEGAL_MOVE_HOVER_COLOR
-                                  : hl || square === picked
-                                    ? isLight(square)
-                                      ? sq.hlLight
-                                      : sq.hlDark
-                                    : undefined,
-                              boxShadow: ring ? `inset 0 0 0 3px ${ringColor}` : undefined,
-                            }}
-                            onMouseEnter={() => setHoveredSquare(square)}
-                            onMouseLeave={() =>
-                              setHoveredSquare((current) => (current === square ? null : current))
+                <div className="board" role="group" aria-label={`Board. ${describePosition(fen)}`}>
+                  <div>
+                    <VisibleChessboard
+                      active={active}
+                      options={{
+                        position: fen,
+                        boardOrientation: orientation,
+                        pieces: NAMED_PIECES,
+                        allowDragging: true,
+                        dropSquareStyle: { boxShadow: 'none' },
+                        onPieceDrag: ({ piece, square }) => {
+                          const mine = square !== null && piece.pieceType[0] === turn
+                          setPicked(mine ? square : null)
+                        },
+                        onPieceDragCancel: () => {
+                          setPicked(null)
+                          setHoveredSquare(null)
+                        },
+                        onPieceDrop: ({ sourceSquare, targetSquare }) => {
+                          const valid = targetSquare !== null && tryMove(sourceSquare, targetSquare)
+                          setPicked(targetSquare === sourceSquare ? sourceSquare : null)
+                          setHoveredSquare(null)
+                          return valid
+                        },
+                        onMouseOverSquare: ({ square }) => setHoveredSquare(square),
+                        onMouseOutSquare: ({ square }) => {
+                          setHoveredSquare((current) => (current === square ? null : current))
+                        },
+                        onSquareMouseDown: ({ piece, square }, event) => {
+                          if (event.button !== 0) return
+                          const mine = piece && piece.pieceType[0] === turn
+                          if (mine) setPicked(square)
+                        },
+                        onSquareClick: ({ piece, square }) => {
+                          if (picked && dots.includes(square) && tryMove(picked, square)) return
+                          const mine = piece && piece.pieceType[0] === turn
+                          if (mine && square !== picked) setPicked(square)
+                          else if (!mine) setPicked(null)
+                        },
+                        onSquareRightClick: ({ square }) => {
+                          setMarked((current) => {
+                            const squares = current?.fen === fen ? current.squares : []
+                            return {
+                              fen,
+                              squares: squares.includes(square)
+                                ? squares.filter((s) => s !== square)
+                                : [...squares, square],
                             }
-                          >
-                            {children}
-                            {dot && <LegalMoveMarker capture={capture} hovered={targetHovered} />}
-                            {kingCheck === 'mate' && (
-                              <span className="checkmate-marker" role="img" aria-label="Checkmate">
-                                #
-                              </span>
-                            )}
-                            {showBadge && (
-                              <span
-                                className="badge"
-                                title={badge.label}
-                                style={{ background: META[badge.label].color, color: META[badge.label].fg }}
-                              >
-                                {META[badge.label].glyph}
-                              </span>
-                            )}
-                          </div>
-                        )
-                      },
-                    }}
-                  />
+                          })
+                        },
+                        allowDrawingArrows: true,
+                        clearArrowsOnClick: true,
+                        clearArrowsOnPositionChange: true,
+                        animationDurationInMs: reducedMotion() ? 0 : 160,
+                        lightSquareStyle: { backgroundColor: sq.light },
+                        darkSquareStyle: { backgroundColor: sq.dark },
+                        arrows,
+                        squareRenderer: ({ piece, square, children }) => {
+                          const hl = lastSquares.includes(square)
+                          const showBadge = badge && square === badge.uci.slice(2, 4)
+                          const ring = overlay.rings.includes(square)
+                          const dot = dots.includes(square)
+                          const capture = dot && piece !== null && piece.pieceType[0] !== turn
+                          const targetHovered = dot && hoveredSquare === square
+                          const mark = marked?.fen === fen && marked.squares.includes(square)
+                          const kingCheck =
+                            piece?.pieceType[1] === 'K' && piece.pieceType[0] === turn ? positionCheck : null
+                          return (
+                            <div
+                              data-ring={ring || undefined}
+                              data-mark={mark || undefined}
+                              data-king-check={kingCheck ?? undefined}
+                              style={{
+                                width: '100%',
+                                height: '100%',
+                                position: 'relative',
+                                backgroundColor: mark
+                                  ? SQUARE_MARK_COLOR
+                                  : targetHovered
+                                    ? LEGAL_MOVE_HOVER_COLOR
+                                    : hl || square === picked
+                                      ? isLight(square)
+                                        ? sq.hlLight
+                                        : sq.hlDark
+                                      : undefined,
+                                boxShadow: ring ? `inset 0 0 0 3px ${ringColor}` : undefined,
+                              }}
+                              onMouseEnter={() => setHoveredSquare(square)}
+                              onMouseLeave={() =>
+                                setHoveredSquare((current) => (current === square ? null : current))
+                              }
+                            >
+                              {children}
+                              {dot && <LegalMoveMarker capture={capture} hovered={targetHovered} />}
+                              {kingCheck === 'mate' && (
+                                <span className="checkmate-marker" role="img" aria-label="Checkmate">
+                                  #
+                                </span>
+                              )}
+                              {showBadge && (
+                                <span
+                                  className="badge"
+                                  title={badge.label}
+                                  style={{ background: META[badge.label].color, color: META[badge.label].fg }}
+                                >
+                                  {META[badge.label].glyph}
+                                </span>
+                              )}
+                            </div>
+                          )
+                        },
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
+              <PlayerTag
+                name={review[bottom]}
+                rating={rating(bottom)}
+                side={bottom}
+                clock={clockOf(bottom)}
+                active={turn === bottom[0]}
+              />
+              {intro && <ReviewIntro review={review} mySide={mySide} onStart={() => setIntro(false)} />}
             </div>
-            <PlayerTag
-              name={review[bottom]}
-              rating={rating(bottom)}
-              side={bottom}
-              clock={clockOf(bottom)}
-              active={turn === bottom[0]}
-            />
             <div className="controls">
               <div className="navgroup" role="group" aria-label="Move through the game">
                 <IconButton
@@ -764,6 +771,98 @@ export function ReviewView({
         </section>
       </ReviewContainer>
     </>
+  )
+}
+
+const INTRO_ORDER: readonly Label[] = ['Book', ...ORDER.filter((l) => l !== 'Book')]
+
+function ReviewIntro({
+  review,
+  mySide,
+  onStart,
+}: {
+  review: Review
+  mySide: Side | null
+  onStart: () => void
+}) {
+  const sides = ['white', 'black'] as const
+  const unused = (l: Label) => !review.counts.white[l] && !review.counts.black[l]
+  const who = (s: Side) => {
+    const name = review[s]
+    const elo = headerElo(review.headers[s === 'white' ? 'WhiteElo' : 'BlackElo'])
+    return (
+      <section key={s} className={`intro-who ${s}${mySide === s ? ' me' : ''}`} aria-label={`${name}, ${s}`}>
+        <span className={`avatar ${s}`} aria-hidden="true">
+          {name.trim().slice(0, 1).toUpperCase() || '?'}
+        </span>
+        <div className="intro-name">
+          <strong>{name}</strong>
+          <span className="muted nums">{elo !== null && elo}</span>
+          <span className="muted nums">
+            {review.accuracy[s].toFixed(1)}%{' '}
+            <small>
+              <span className="full">accuracy</span>
+              <span className="short">acc</span>
+            </small>
+          </span>
+        </div>
+      </section>
+    )
+  }
+  const side = (s: Side) => {
+    const name = review[s]
+    const elo = headerElo(review.headers[s === 'white' ? 'WhiteElo' : 'BlackElo'])
+    const est = review.ratingEstimate[s]
+    const diff = elo === null ? null : est - elo
+    const counts = review.counts[s]
+    return (
+      <section key={s} className={`intro-side ${s}`} aria-label={`${name} moves`}>
+        <ul className="intro-counts">
+          {INTRO_ORDER.map((l) => (
+            <li key={l} className={`nums${counts[l] ? '' : ' zero'}${unused(l) ? ' unused' : ''}`}>
+              {counts[l] ?? 0}
+            </li>
+          ))}
+        </ul>
+        <div className="intro-rating">
+          <span className="intro-est nums">{est}</span>
+          {diff !== null && Math.abs(diff) >= 10 && (
+            <span className={`nums ${diff > 0 ? 'up' : 'down'}`}>
+              {diff > 0 ? '+' : '−'}
+              {Math.abs(diff)}
+              <span className="vs"> vs rating</span>
+            </span>
+          )}
+        </div>
+      </section>
+    )
+  }
+  return (
+    <div className="intro" role="dialog" aria-label="Game summary">
+      <div className="intro-players">
+        {who(sides[0])}
+        {who(sides[1])}
+      </div>
+      <div className="intro-sides">
+        {side(sides[0])}
+        <div className="intro-mid" aria-hidden="true">
+          <ul className="intro-counts">
+            {INTRO_ORDER.map((l) => (
+              <li key={l} className={unused(l) ? 'zero unused' : ''}>
+                <b style={{ color: META[l].text }}>{META[l].glyph}</b> {l}
+              </li>
+            ))}
+          </ul>
+          <div className="intro-rating">
+            <span className="muted">Played like</span>
+          </div>
+        </div>
+        {side(sides[1])}
+      </div>
+      <button className="primary" onClick={onStart}>
+        Start review
+      </button>
+    </div>
   )
 }
 
@@ -1214,8 +1313,10 @@ function Report({
         </tbody>
       </table>
       <p className="note muted">
-        The rating is a rough guess from average centipawn loss, not a calibrated rating. Treat it as a way to
-        compare the two players in this game. Move labels come from the engine’s win-chance model.
+        The rating is the level at which a typical player loses as many centipawns per move as this one did
+        (fitted on 240 Lichess games). One game is noisy, so when a player’s rating is known the estimate
+        moves from it only part of the way toward that level. Move labels come from the engine’s win-chance
+        model.
       </p>
       <p className="note muted">
         Analysed by {engineName(review.settings.engine)} at {review.settings.nodes.toLocaleString('en')} nodes

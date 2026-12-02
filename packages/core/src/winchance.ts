@@ -16,14 +16,45 @@ export function clampCp(cp: number): number {
   return Math.max(-CP_CLAMP, Math.min(CP_CLAMP, cp))
 }
 
+// Calibrated on 240 Lichess games (480 player-games rated 1506-3101, standard preset):
+// ln(ACPL + 5) = 5.569 - 0.00074 * Elo, with a residual sd of 0.468 (about 630 Elo for one game of
+// 41 moves). Inverting that gives the Elo whose typical ACPL this game matches.
+const RATING_INTERCEPT = 5.569
+const RATING_SLOPE = 0.00074
+const RATING_MIN = 400
+const RATING_MAX = 3000
+const GAME_NOISE_SD = 630 // Elo sd of one game's performance, for a game of REFERENCE_MOVES moves
+const REFERENCE_MOVES = 41
+const PRIOR_SD = 250 // how far a player's single-game level plausibly strays from their rating
+
 /**
- * Rough performance rating from average centipawn loss: 3100 * e^(-0.01 * ACPL).
- * A coarse public fit, not a calibrated rating. Engine strength, time control and game length all
- * move it, so present it as an estimate only.
+ * Estimated playing level in this game, to the nearest 10.
+ *
+ * The performance is the Elo whose typical ACPL equals this game's. One game is noisy, so when the
+ * player's own rating is known the estimate moves from it toward the performance by a weight that
+ * grows with the number of moves (a precision-weighted average of a normal prior and measurement).
  */
-export function estimateRating(acpl: number): number {
-  const raw = Math.max(100, Math.min(3000, 3100 * Math.exp(-0.01 * acpl)))
-  return Math.floor(raw / 10) * 10
+export function estimateRating(
+  acpl: number,
+  moves: number = REFERENCE_MOVES,
+  elo: number | null = null,
+): number {
+  const perf = Math.max(
+    RATING_MIN,
+    Math.min(RATING_MAX, (RATING_INTERCEPT - Math.log(acpl + 5)) / RATING_SLOPE),
+  )
+  let est = perf
+  if (elo !== null && moves > 0) {
+    const noise = (GAME_NOISE_SD ** 2 * REFERENCE_MOVES) / moves
+    est = elo + (PRIOR_SD ** 2 / (PRIOR_SD ** 2 + noise)) * (perf - elo)
+  }
+  return Math.floor(est / 10 + 0.5) * 10
+}
+
+/** A player's rating from a PGN header, or null when it is missing or implausible. */
+export function headerElo(value: string | undefined): number | null {
+  const elo = Number(value)
+  return Number.isInteger(elo) && elo >= 400 && elo <= 3500 ? elo : null
 }
 
 export const mean = (xs: readonly number[]): number =>

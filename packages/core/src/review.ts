@@ -25,7 +25,7 @@ import {
   type Side,
   type Sides,
 } from './types'
-import { clampCp, estimateRating, gameAccuracy, mean, moveAccuracy, winPercent } from './winchance'
+import { clampCp, estimateRating, gameAccuracy, headerElo, mean, moveAccuracy, winPercent } from './winchance'
 
 export function classifyByLoss(loss: number, isBest: boolean): Label {
   if (isBest) return 'Best'
@@ -178,7 +178,13 @@ export function buildReview(
       return out
     }),
     acpl,
-    ratingEstimate: both((s) => estimateRating(acpl[s])),
+    ratingEstimate: both((s) =>
+      estimateRating(
+        acpl[s],
+        mine(s).length,
+        headerElo(game.headers[s === 'white' ? 'WhiteElo' : 'BlackElo']),
+      ),
+    ),
   }
 }
 

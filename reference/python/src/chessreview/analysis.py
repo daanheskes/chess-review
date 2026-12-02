@@ -64,13 +64,40 @@ def classify(loss: float, is_best: bool) -> str:
     return "Blunder"
 
 
-def estimate_rating(acpl: float) -> int:
-    """Rough performance rating from average centipawn loss: 3100 * e^(-0.01 * ACPL).
+# Calibrated on 240 Lichess games (480 player-games rated 1506-3101, standard preset):
+# ln(ACPL + 5) = 5.569 - 0.00074 * Elo, with a residual sd of 0.468 (about 630 Elo for one game of
+# 41 moves). Inverting that gives the Elo whose typical ACPL this game matches.
+RATING_INTERCEPT = 5.569
+RATING_SLOPE = 0.00074
+RATING_MIN, RATING_MAX = 400, 3000
+GAME_NOISE_SD = 630.0  # Elo sd of one game's performance, for a game of REFERENCE_MOVES moves
+REFERENCE_MOVES = 41
+PRIOR_SD = 250.0  # how far a player's single-game level plausibly strays from their rating
 
-    A coarse public fit, not a calibrated rating: engine depth, time control and
-    game length all move it. Shown as an estimate only.
+
+def estimate_rating(acpl: float, moves: int = REFERENCE_MOVES, elo: int | None = None) -> int:
+    """Estimated playing level in this game, to the nearest 10.
+
+    The performance is the Elo whose typical ACPL equals this game's. One game is noisy, so when the
+    player's own rating is known the estimate moves from it toward the performance by a weight that
+    grows with the number of moves (a precision-weighted average of a normal prior and measurement).
     """
-    return int(max(100, min(3000, 3100 * math.exp(-0.01 * acpl))) // 10 * 10)
+    perf = (RATING_INTERCEPT - math.log(acpl + 5)) / RATING_SLOPE
+    perf = max(RATING_MIN, min(RATING_MAX, perf))
+    if elo is None or moves <= 0:
+        est = perf
+    else:
+        noise = GAME_NOISE_SD**2 * REFERENCE_MOVES / moves
+        est = elo + PRIOR_SD**2 / (PRIOR_SD**2 + noise) * (perf - elo)
+    return int(math.floor(est / 10 + 0.5)) * 10
+
+
+def header_elo(headers: dict[str, str], key: str) -> int | None:
+    try:
+        elo = int(headers.get(key, ""))
+    except ValueError:
+        return None
+    return elo if 400 <= elo <= 3500 else None
 
 
 # ---------- opening book ----------
@@ -244,7 +271,14 @@ class GameReview:
             "counts": {k: self.counts(c) for k, c in sides.items()},
             "phases": {k: self.phase_accuracy(c) for k, c in sides.items()},
             "acpl": {k: round(self.acpl(c)) for k, c in sides.items()},
-            "rating_estimate": {k: estimate_rating(self.acpl(c)) for k, c in sides.items()},
+            "rating_estimate": {
+                k: estimate_rating(
+                    self.acpl(c),
+                    sum(1 for m in self.moves if m.color == c),
+                    header_elo(self.headers, "WhiteElo" if k == "white" else "BlackElo"),
+                )
+                for k, c in sides.items()
+            },
         }
 
 

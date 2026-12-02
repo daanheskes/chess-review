@@ -385,6 +385,9 @@
 .gamerow:not(:disabled):hover {
   background: var(--surface-2);
 }
+.gamerow.unavailable:disabled {
+  opacity: 1;
+}
 .gamerow:focus-visible {
   outline-offset: -2px;
 }

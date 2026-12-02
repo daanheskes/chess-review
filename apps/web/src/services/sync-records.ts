@@ -112,6 +112,9 @@ const pageSchema = z.object({
   next: z.string().nullable(),
 })
 const reviewVersionSchema = z.object({ review: z.object({ schemaVersion: z.number().int() }) })
+const indexSchema = z.object({
+  items: z.array(z.object({ pgn: z.string(), schemaVersion: z.number().int() })),
+})
 
 function belongsToPlayer(pgn: string, source: SyncSource, player: string): boolean {
   const headers = parseGame(pgn).headers
@@ -134,6 +137,8 @@ export async function syncPlayer(
   signal: AbortSignal,
   changed: () => void,
   fetchImpl: typeof fetch = fetch,
+  indexed: (games: Set<string>) => void = () => {},
+  progress: (count: number) => void = () => {},
 ): Promise<{ incompatible: number }> {
   const user = player.trim().toLowerCase()
   if (!/^[a-z0-9_-]{1,30}$/.test(user)) throw new Error('Enter a valid chess.com or Lichess username.')
@@ -142,7 +147,16 @@ export async function syncPlayer(
   let incompatible = 0
   const request = (url: URL, init: RequestInit = {}) =>
     fetchImpl(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) })
+  const indexUrl = new URL('/v1/review-index', origin)
+  indexUrl.search = new URLSearchParams({ source, user }).toString()
+  const index = indexSchema.parse(await responseJson(await request(indexUrl, { cache: 'no-store' })))
+  indexed(
+    new Set(
+      index.items.filter((item) => item.schemaVersion === ANALYSIS_VERSION).map((item) => item.pgn.trim()),
+    ),
+  )
   let after: string | null = ''
+  let downloaded = 0
   while (after !== null) {
     const url = new URL('/v1/records', origin)
     url.search = new URLSearchParams({ source, user, after, format: '2' }).toString()
@@ -187,6 +201,8 @@ export async function syncPlayer(
     }
     const inserted = await Promise.all(pageReviews.map((review) => store.putReviewIfMissing(review)))
     if (inserted.some(Boolean)) changed()
+    downloaded += pageReviews.length
+    progress(downloaded)
     if (page.next !== null && page.next <= after) throw new Error('The server returned an invalid cursor.')
     after = page.next
   }

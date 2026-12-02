@@ -19,6 +19,12 @@ Proposed in open pull requests; each entry moves here when it is merged.
 
 ### Changed
 
+- The rating estimate is calibrated on real games instead of a guessed curve, and uses the players' ratings
+  from the PGN: it starts from each player's rating and moves toward the level their centipawn loss shows, by
+  more in a longer game. A game full of mistakes no longer reads as 2400. Bumps `ANALYSIS_VERSION` to 7.
+- Opening a review shows an overlay on the board with both players (white left, black right), how many moves of
+  each label they played, and the level they played at against their rating; "you" is marked. "Start review"
+  or any move closes it.
 - A new look, "Scorebook" ([ADR 0009](docs/adr/0009-scorebook-redesign.md)): hairline rules instead of cards,
   monospace numbers, heavier headlines, a full-width trace on the home page and under every review, and a
   near-black green dark theme. The game list gets filters (all, reviewed, not reviewed, wins, losses) and a

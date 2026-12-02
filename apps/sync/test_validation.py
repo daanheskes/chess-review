@@ -151,11 +151,11 @@ class HandlerTests(unittest.TestCase):
             finally:
                 connection.close()
 
-    def get(self, query, db):
+    def get(self, query, db, path="/v1/records"):
         with patch("server.connect", return_value=db):
             connection = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
             try:
-                connection.request("GET", f"/v1/records?{query}")
+                connection.request("GET", f"{path}?{query}")
                 response = connection.getresponse()
                 body = json.loads(response.read())
                 return response.status, body
@@ -193,6 +193,16 @@ class HandlerTests(unittest.TestCase):
         status, legacy = self.get("source=lichess&user=alice&after=", db)
         self.assertEqual(status, 200)
         self.assertEqual(legacy["items"][0]["value"]["version"], 1)
+
+    def test_review_index_returns_only_game_identity_and_version(self):
+        review = review_fixture()
+        db = MagicMock()
+        db.__enter__.return_value = db
+        db.execute.return_value.fetchall.return_value = [(review["pgn"], 5)]
+        status, body = self.get("source=lichess&user=alice", db, "/v1/review-index")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"items": [{"pgn": review["pgn"], "schemaVersion": 5}]})
+        self.assertEqual(db.execute.call_args.args[1], ("lichess", "alice"))
 
     def test_only_complete_reviews_and_puzzles_with_existing_review_are_inserted(self):
         review = review_fixture()

@@ -111,12 +111,21 @@ class Handler(BaseHTTPRequestHandler):
         user = query.get("user", [""])[0]
         after = query.get("after", [""])[0]
         representation = query.get("format", ["1"])[0]
-        if (parts.path != "/v1/records" or source not in ("lichess", "chesscom")
+        if (parts.path not in ("/v1/records", "/v1/review-index") or source not in ("lichess", "chesscom")
                 or not USERNAME.fullmatch(user) or len(after) > 1024 or representation not in ("1", "2")):
             self.respond(400, {"error": "Invalid query"})
             return
         try:
             with connect() as db:
+                if parts.path == "/v1/review-index":
+                    rows = db.execute(
+                        """SELECT payload->>'pgn', payload->'review'->'schemaVersion'
+                           FROM shared_records WHERE source = %s AND username = %s AND kind = 'review'""",
+                        (source, user),
+                    ).fetchall()
+                    self.respond(200, {"items": [{"pgn": pgn, "schemaVersion": version}
+                                                 for pgn, version in rows]})
+                    return
                 rows = db.execute(
                     """SELECT kind, record_key, payload FROM shared_records
                        WHERE source = %s AND username = %s

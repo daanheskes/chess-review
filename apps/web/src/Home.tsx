@@ -1,4 +1,4 @@
-import { InvalidPgnError, ReviewFileError, importJson, type PresetName } from '@chessreview/core'
+import { InvalidPgnError, ReviewFileError, importJson, parseGame, type PresetName } from '@chessreview/core'
 import { useState } from 'react'
 import { openReview, type ReviewShare } from './App'
 import { useAsync, useQueue } from './hooks'
@@ -43,6 +43,7 @@ interface Row {
   game: RemoteGame
   id: string
   summary: Summary | null
+  corrupt: string | null
 }
 
 function formatTimeControl(tc: string): string {
@@ -121,7 +122,14 @@ async function loadGames(q: Query, preset: PresetName, engineId: string): Promis
   const best = bestReviews(await service.reviewMetadata())
   const rows = games.map((game, i) => {
     const stored = best.get(game.pgn.trim())
-    return { game, id: stored?.id ?? ids[i]!, summary: stored?.summary ?? null }
+    let corrupt: string | null = null
+    try {
+      parseGame(game.pgn)
+    } catch (error) {
+      if (!(error instanceof InvalidPgnError)) throw error
+      corrupt = error.message
+    }
+    return { game, id: stored?.id ?? ids[i]!, summary: stored?.summary ?? null, corrupt }
   })
   return { user: q.user, months, month, rows }
 }
@@ -396,26 +404,34 @@ export function Home() {
     }
   }
 
-  const everything = (rows ?? []).map((r) => ({ ...r, o: outcome(r.game, loaded) }))
+  const matchingSync =
+    query && sync.source === query.source && sync.player === query.user.trim().toLowerCase()
+  const everything = (rows ?? []).map((r) => ({
+    ...r,
+    o: outcome(r.game, loaded),
+    remote: !!matchingSync && sync.remoteGames.has(r.game.pgn.trim()),
+  }))
   const timeControls = [...new Set(everything.map((r) => r.game.timeClass))].sort((a, b) =>
     a.localeCompare(b),
   )
-  const fresh = everything.filter((r) => !r.summary && !queued.has(r.id)).map((r) => r.game.pgn)
+  const fresh = everything
+    .filter((r) => !r.summary && !r.remote && !r.corrupt && !queued.has(r.id))
+    .map((r) => r.game.pgn)
   const tally = (tone: string) => everything.filter((r) => r.o.tone === tone).length
   const hasSide = everything.some((r) => r.o.side)
-  const reviewed = everything.filter((r) => r.summary).length
+  const reviewed = everything.filter((r) => r.summary || r.remote).length
   const counts: Record<Filter, number> = {
     all: everything.length,
     reviewed,
-    new: everything.length - reviewed,
+    new: everything.filter((r) => !r.summary && !r.remote && !r.corrupt).length,
     won: tally('won'),
     lost: tally('lost'),
   }
   const view = everything.filter(
     (r) =>
       filter === 'all' ||
-      (filter === 'reviewed' && r.summary) ||
-      (filter === 'new' && !r.summary) ||
+      (filter === 'reviewed' && (r.summary || r.remote)) ||
+      (filter === 'new' && !r.summary && !r.remote && !r.corrupt) ||
       (filter === 'won' && r.o.tone === 'won') ||
       (filter === 'lost' && r.o.tone === 'lost'),
   )
@@ -455,6 +471,12 @@ export function Home() {
         {error && (
           <p className="error" role="alert">
             {error}
+          </p>
+        )}
+
+        {matchingSync && sync.downloading && (
+          <p className="muted" role="status">
+            {sync.message}
           </p>
         )}
 
@@ -529,7 +551,11 @@ export function Home() {
                   ))}
                 </select>
                 {fresh.length > 0 && (
-                  <button className="cta reviewall" disabled={busy} onClick={() => void reviewAll(fresh)}>
+                  <button
+                    className="cta reviewall"
+                    disabled={busy || (!!matchingSync && sync.checking)}
+                    onClick={() => void reviewAll(fresh)}
+                  >
                     Review all {fresh.length} new game{fresh.length === 1 ? '' : 's'}
                   </button>
                 )}
@@ -548,7 +574,7 @@ export function Home() {
               <div key={day.key} className="day">
                 <h3 className="day-label">{day.label}</h3>
                 <ul>
-                  {day.rows.map(({ game: g, id, summary, o }) => {
+                  {day.rows.map(({ game: g, id, summary, corrupt, remote, o }) => {
                     const opp = o.side === 'black' ? g.white : g.black
                     const oppRating = o.side === 'black' ? g.whiteRating : g.blackRating
                     const acc = summary && o.side ? summary.accuracy[o.side] : null
@@ -561,8 +587,11 @@ export function Home() {
                     return (
                       <li key={id}>
                         <button
-                          className={`gamerow${summary ? ' reviewed' : ''}`}
-                          disabled={busy}
+                          className={`gamerow${summary || remote ? ' reviewed' : ''}${!summary && (remote || corrupt) ? ' unavailable' : ''}`}
+                          disabled={
+                            busy || (!summary && (remote || !!corrupt || (!!matchingSync && sync.checking)))
+                          }
+                          title={!summary && corrupt ? `Corrupt game: ${corrupt}` : undefined}
                           onClick={() => {
                             const platform = query!.source
                             const game = gameIdFromUrl(platform, g.url)
@@ -604,7 +633,15 @@ export function Home() {
                           </span>
                           <span className="g-spark">{spark && <Spark data={spark} />}</span>
                           <span className={`g-action${summary ? ' done' : ''}`}>
-                            {summary ? 'Open' : actionFor(queued.get(id))}
+                            {summary
+                              ? 'Open'
+                              : remote
+                                ? sync.downloading
+                                  ? 'Fetching…'
+                                  : 'Unavailable'
+                                : corrupt
+                                  ? 'Corrupt'
+                                  : actionFor(queued.get(id))}
                           </span>
                         </button>
                       </li>

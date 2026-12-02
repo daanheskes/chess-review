@@ -59,12 +59,31 @@ function fakeServer() {
       return Response.json({ ok: true })
     }
     const prefix = `${url.searchParams.get('source')}|${url.searchParams.get('user')}|`
+    if (url.pathname === '/v1/review-index') {
+      return Response.json({
+        items: [...records.entries()]
+          .filter(([key, record]) => key.startsWith(prefix) && record.kind === 'review')
+          .map(([, record]) => {
+            const value = record.value as { pgn: string; review: { schemaVersion: number } }
+            return { pgn: value.pgn, schemaVersion: value.review.schemaVersion }
+          }),
+      })
+    }
     return Response.json({
       items: [...records.entries()].filter(([key]) => key.startsWith(prefix)).map(([, value]) => value),
       next: null,
     })
   }
   return { records, fetcher }
+}
+
+function withEmptyIndex(fetcher: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    return url.pathname === '/v1/review-index'
+      ? Promise.resolve(Response.json({ items: [] }))
+      : fetcher(input, init)
+  }
 }
 
 function playablePuzzle(puzzle: PuzzleRecord) {
@@ -279,11 +298,45 @@ describe('optional public sync', () => {
       'alice',
       new AbortController().signal,
       () => changes++,
-      server,
+      withEmptyIndex(server),
     )
 
     expect(await store.allReviews()).toHaveLength(2)
     expect(changes).toBe(1)
+  })
+
+  it('publishes the compatible review index before downloading records', async () => {
+    const store = memoryStore()
+    const { review } = await fixture()
+    const value = JSON.parse(exportJson(review.id, review.pgn, review.review)) as unknown
+    let indexed: Set<string> | undefined
+    const server: typeof fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input)
+      if (url.pathname === '/v1/review-index') {
+        return Response.json({
+          items: [
+            { pgn, schemaVersion: review.review.schemaVersion },
+            { pgn: 'old', schemaVersion: review.review.schemaVersion - 1 },
+          ],
+        })
+      }
+      expect(indexed).toEqual(new Set([pgn]))
+      expect(await store.allReviews()).toEqual([])
+      return Response.json({ items: [{ kind: 'review', key: review.id, value }], next: null })
+    }
+    await syncPlayer(
+      store,
+      'http://127.0.0.1:8765',
+      'lichess',
+      'alice',
+      new AbortController().signal,
+      () => {},
+      server,
+      (games) => {
+        indexed = games
+      },
+    )
+    expect(await store.getReview(review.id)).toBeDefined()
   })
 
   it('leaves local data available if the server is offline', async () => {
@@ -363,7 +416,7 @@ describe('optional public sync', () => {
         'alice',
         new AbortController().signal,
         () => {},
-        bad,
+        withEmptyIndex(bad),
       ),
     ).rejects.toThrow()
     expect(await store.allPuzzles()).toEqual([])
@@ -393,7 +446,7 @@ describe('optional public sync', () => {
         'alice',
         new AbortController().signal,
         () => {},
-        bad,
+        withEmptyIndex(bad),
       ),
     ).rejects.toThrow('does not match its game')
     expect(await store.allPuzzles()).toEqual([])
@@ -416,7 +469,7 @@ describe('optional public sync', () => {
         'alice',
         new AbortController().signal,
         () => {},
-        bad,
+        withEmptyIndex(bad),
       ),
     ).rejects.toThrow()
     expect(await store.allReviews()).toEqual([])
@@ -445,7 +498,7 @@ describe('optional public sync', () => {
       'alice',
       new AbortController().signal,
       () => {},
-      server,
+      withEmptyIndex(server),
     )
     expect(result.incompatible).toBe(1)
     expect(uploaded).toBe(true)

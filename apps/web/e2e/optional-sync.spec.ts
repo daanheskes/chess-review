@@ -1,4 +1,12 @@
-import { buildReview, emptyBook, exportJson, parseGame, reviewKey, settingsFor } from '@chessreview/core'
+import {
+  ANALYSIS_VERSION,
+  buildReview,
+  emptyBook,
+  exportJson,
+  parseGame,
+  reviewKey,
+  settingsFor,
+} from '@chessreview/core'
 import { expect, test } from '@playwright/test'
 
 test('public sync starts automatically, respects CSP and keeps reviews available when the server is offline', async ({
@@ -44,7 +52,10 @@ test('public sync starts automatically, respects CSP and keeps reviews available
   await page.route('http://127.0.0.1:8765/**', async (route) => {
     requests++
     await route.fulfill({
-      json: { items: [{ kind: 'review', key: id, value }], next: null },
+      json:
+        new URL(route.request().url()).pathname === '/v1/review-index'
+          ? { items: [{ pgn, schemaVersion: review.schemaVersion }] }
+          : { items: [{ kind: 'review', key: id, value }], next: null },
       headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
     })
   })
@@ -66,7 +77,10 @@ test('public sync starts automatically, respects CSP and keeps reviews available
   await page.route('http://127.0.0.1:8765/**', (route) => {
     requests++
     return route.fulfill({
-      json: { items: [{ kind: 'review', key: id, value }], next: null },
+      json:
+        new URL(route.request().url()).pathname === '/v1/review-index'
+          ? { items: [{ pgn, schemaVersion: review.schemaVersion }] }
+          : { items: [{ kind: 'review', key: id, value }], next: null },
       headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
     })
   })
@@ -91,7 +105,10 @@ test('the deployed site can reach its named sync origin under the production CSP
   await page.route('https://sync.chess-review.xyz/**', async (route) => {
     requests++
     await route.fulfill({
-      json: { items: [], next: null },
+      json:
+        new URL(route.request().url()).pathname === '/v1/review-index'
+          ? { items: [] }
+          : { items: [], next: null },
       headers: { 'Access-Control-Allow-Origin': 'https://chess-review.xyz' },
     })
   })
@@ -140,7 +157,10 @@ test('shows the deepest review and offers upgrades for a shallower one', async (
   )
   await page.route('http://127.0.0.1:8765/**', (route) =>
     route.fulfill({
-      json: { items: deepAvailable ? records : [records[0]], next: null },
+      json:
+        new URL(route.request().url()).pathname === '/v1/review-index'
+          ? { items: [{ pgn, schemaVersion: ANALYSIS_VERSION }] }
+          : { items: deepAvailable ? records : [records[0]], next: null },
       headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
     }),
   )
@@ -166,6 +186,7 @@ test('shows the deepest review and offers upgrades for a shallower one', async (
           request.onsuccess = () => resolve(request.result)
           request.onerror = () => reject(request.error ?? new Error('Could not open review storage.'))
         })
+
         return new Promise<{
           storageVersion: number | undefined
           hasFens: boolean
@@ -293,4 +314,67 @@ test('compacts existing full reviews in IndexedDB on startup', async ({ page }) 
       ),
     )
     .toEqual({ storageVersion: 3, hasFens: false })
+})
+
+test('marks server reviews before download and excludes corrupt games from the queue', async ({ page }) => {
+  const pgn =
+    '[Site "https://lichess.org/syncgame"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0'
+  const game = parseGame(pgn)
+  const settings = settingsFor('standard', 'stockfish-19-lite-single')
+  const review = buildReview(
+    game,
+    game.fens.map(() => ({ cp: 0, mate: null, best: null, secondCp: null, pv: [] })),
+    emptyBook,
+    settings,
+  )
+  const id = await reviewKey(pgn, settings)
+  const value: unknown = JSON.parse(exportJson(id, pgn, review))
+  const newPgn = pgn.replace('syncgame', 'newgame').replace('1. e4 e5', '1. d4 d5')
+  const corruptPgn = pgn.replace('syncgame', 'corruptgame').replace('1. e4 e5', '')
+  let releaseDownload: () => void = () => {}
+  const download = new Promise<void>((resolve) => {
+    releaseDownload = resolve
+  })
+  await page.addInitScript(() => {
+    localStorage.setItem('chessreview.user', 'Alice')
+    localStorage.setItem('chessreview.source', 'lichess')
+  })
+  await page.route('https://lichess.org/api/games/user/**', (route) =>
+    route.fulfill({
+      contentType: 'application/x-ndjson',
+      body: [pgn, newPgn, corruptPgn]
+        .map((gamePgn, i) =>
+          JSON.stringify({
+            id: `game${i}`,
+            variant: 'standard',
+            speed: 'rapid',
+            status: 'mate',
+            createdAt: 1,
+            lastMoveAt: 1,
+            winner: 'white',
+            players: { white: { user: { name: 'Alice' } }, black: { user: { name: 'Bob' } } },
+            pgn: gamePgn,
+          }),
+        )
+        .join('\n'),
+    }),
+  )
+  await page.route('http://127.0.0.1:8765/**', async (route) => {
+    const index = new URL(route.request().url()).pathname === '/v1/review-index'
+    if (!index) await download
+    await route.fulfill({
+      json: index
+        ? { items: [{ pgn, schemaVersion: review.schemaVersion }] }
+        : { items: [{ kind: 'review', key: id, value }], next: null },
+      headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
+    })
+  })
+  await page.goto('/#/')
+  await expect(page.locator('.gamerow.reviewed')).toHaveCount(1)
+  await expect(page.getByText('Fetching…', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('Fetching reviews from server')
+  await expect(page.getByText('Corrupt', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Review all 1 new game' })).toBeEnabled()
+  releaseDownload()
+  await expect(page.locator('.gamerow.reviewed')).toContainText('Open')
 })

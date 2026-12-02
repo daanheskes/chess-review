@@ -94,7 +94,9 @@ See `docs/adr/0007-offline-and-low-end-devices.md`.
 
 The optional local sync service (`apps/sync/`) stores publicly readable and writable reviews and puzzles
 in PostgreSQL. It starts automatically using the last selected platform and username and retries in the
-background without blocking local work. Remote reviews are checked by `importJson` before
+background without blocking local work. A lightweight server index marks compatible reviews in the game
+list before their full records are downloaded; those rows can be opened once stored locally. Unreadable
+games are marked corrupt and excluded from the review queue. Remote reviews are checked by `importJson` before
 being stored; puzzle records are validated too. For each game, the client uploads only a review deeper
 than the server's best; the server enforces this under a per-game transaction lock. Older review IDs stay
 available for existing links and puzzles. Puzzles whose local review was not uploaded use the matching

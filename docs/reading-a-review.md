@@ -25,8 +25,11 @@ move pulls down hard (the Lichess method).
 - It is not chess.com's "accuracy" or any other site's number. Compare your own games with each other, over
   time (Insights shows the trend), not against a figure from somewhere else.
 
-The **rating estimate** is a rough fit from average centipawn loss, floored to 10. It moves with the engine,
-the time control and the length of the game. Treat it as a mood, not a rating.
+The **rating estimate** is the level at which a typical player loses as many centipawns per move as this player
+did, rounded to 10. The curve is fitted on 240 Lichess games rated 1506 to 3101, so it is least reliable below
+that. One game is noisy (its correlation with the players' ratings is about 0.4), so when a player's rating is
+known the estimate moves from it toward that level by a weight that grows with the number of moves. Read it as
+"played above or below their rating", not as a new rating.
 
 ## Phases
 
