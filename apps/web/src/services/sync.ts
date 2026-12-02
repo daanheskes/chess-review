@@ -2,9 +2,8 @@ import { useSyncExternalStore } from 'react'
 import { getStore } from './index'
 import type { SyncSource } from './sync-records'
 
-const ORIGIN = ['chess-review.xyz', 'chess-review-cjo.pages.dev'].includes(window.location.hostname)
-  ? 'https://sync.chess-review.xyz'
-  : 'http://127.0.0.1:8765'
+const ORIGIN =
+  window.location.hostname === 'chess-review.xyz' ? 'https://sync.chess-review.xyz' : 'http://127.0.0.1:8765'
 const INTERVAL_MS = 30_000
 
 interface SyncState {

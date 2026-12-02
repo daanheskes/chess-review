@@ -178,5 +178,5 @@ test('shows the deepest review and offers upgrades for a shallower one', async (
   await expect(page).toHaveURL(new RegExp(records[1]!.key))
   await expect(page.getByText('Review done on Quick depth.')).toHaveCount(0)
   await page.goto('/#/insights')
-  await expect(page.getByRole('option', { name: 'Alice (1 game)' })).toBeAttached()
+  await expect(page.getByRole('button', { name: 'Player: Alice on Lichess, 1 game' })).toBeVisible()
 })

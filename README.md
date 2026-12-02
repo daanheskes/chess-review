@@ -10,6 +10,10 @@ unreviewed game in the list; the queue keeps going if you leave the page and pic
 reload. A review can be downloaded as an annotated PGN (labels as NAGs, `[%eval]` and `[%clk]`
 comments) or as a review file, which opens on another device.
 
+Usernames and their platforms are remembered in this browser when games are loaded. Type to filter them or use the
+chevron to see all names, and choose or forget them from the username field. Insights and Train offer the
+same list without typing; changing the player also changes the home page's selected name and platform.
+
 <p>
   <img src="docs/screenshots/home.png" alt="The home page: a headline, a sample win-chance trace with three blunders flagged, and a username box" width="800">
 </p>

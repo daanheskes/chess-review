@@ -145,6 +145,24 @@ class HandlerTests(unittest.TestCase):
             finally:
                 connection.close()
 
+    def options(self, origin):
+        connection = HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+        try:
+            connection.request("OPTIONS", "/v1/records", headers={"Origin": origin})
+            response = connection.getresponse()
+            return response.status, response.getheader("Access-Control-Allow-Origin")
+        finally:
+            connection.close()
+
+    def test_only_canonical_web_origin_is_allowed_for_public_sync(self):
+        allowed_origins = {
+            "https://chess-review.xyz",
+            "https://chess-review-cjo.pages.dev",
+        }
+        with patch("server.ORIGINS", allowed_origins):
+            self.assertEqual(self.options("https://chess-review.xyz"), (200, "https://chess-review.xyz"))
+            self.assertEqual(self.options("https://chess-review-cjo.pages.dev"), (403, None))
+
     def test_only_complete_reviews_and_puzzles_with_existing_review_are_inserted(self):
         review = review_fixture()
         puzzle = puzzle_fixture(review)

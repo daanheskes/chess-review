@@ -6,6 +6,15 @@ import { usePrefs } from './prefs'
 import { AppHeader } from './AppHeader'
 import { SampleTrace } from './SampleTrace'
 import { Segmented } from './Segmented'
+import { HistoryChevron, HistoryList } from './HistoryList'
+import {
+  rememberSearch,
+  rememberedPlayer,
+  rememberedSource,
+  SITE,
+  useSearchHistory,
+  type Source,
+} from './search-history'
 import { requestSync, useSyncState } from './services/sync'
 import { bestReviews, presetFor } from './services/review-depth'
 import {
@@ -21,27 +30,7 @@ import {
   type Summary,
 } from './services'
 
-type Source = 'chesscom' | 'lichess'
-const STORE = 'chessreview.user'
-const SOURCE = 'chessreview.source'
 const PAGE = 25
-const read = (key: string) => {
-  try {
-    return localStorage.getItem(key) ?? ''
-  } catch {
-    return ''
-  }
-}
-const write = (key: string, value: string) => {
-  try {
-    localStorage.setItem(key, value)
-  } catch {
-    /* private mode: skip remembering */
-  }
-}
-const remembered = () => read(STORE)
-const rememberedSource = (): Source => (read(SOURCE) === 'lichess' ? 'lichess' : 'chesscom')
-const SITE: Record<Source, string> = { chesscom: 'chess.com', lichess: 'Lichess' }
 
 type Filter = 'all' | 'reviewed' | 'new' | 'won' | 'lost'
 
@@ -205,6 +194,12 @@ function SearchForm({
   onSearch: (user: string) => void
   compact: boolean
 }) {
+  const history = useSearchHistory()
+  const [historyView, setHistoryView] = useState<'closed' | 'filtered' | 'all'>('closed')
+  const matches =
+    historyView === 'all'
+      ? history
+      : history.filter((entry) => entry.name.toLowerCase().includes(name.trim().toLowerCase()))
   return (
     <form
       className={`search${compact ? ' compact' : ''}`}
@@ -226,19 +221,53 @@ function SearchForm({
         <label className="sr-only" htmlFor="user">
           {SITE[source]} username
         </label>
-        <input
-          id="user"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          placeholder={
-            source === 'lichess'
-              ? 'Your Lichess username, e.g. DrNykterstein'
-              : 'Your chess.com username, e.g. hikaru'
-          }
-        />
+        <div
+          className="search-field"
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setHistoryView('closed')
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setHistoryView('closed')
+          }}
+        >
+          <input
+            id="user"
+            value={name}
+            onFocus={() => setHistoryView('filtered')}
+            onChange={(e) => {
+              setName(e.target.value)
+              setHistoryView('filtered')
+            }}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            placeholder={
+              source === 'lichess'
+                ? 'Your Lichess username, e.g. DrNykterstein'
+                : 'Your chess.com username, e.g. hikaru'
+            }
+          />
+          <button
+            type="button"
+            className="history-toggle"
+            aria-label="Show all searched names"
+            aria-expanded={historyView !== 'closed' && matches.length > 0}
+            disabled={history.length === 0}
+            onClick={() => setHistoryView(historyView === 'all' ? 'closed' : 'all')}
+          >
+            <HistoryChevron />
+          </button>
+          {historyView !== 'closed' && matches.length > 0 && (
+            <HistoryList
+              entries={matches}
+              onSelect={(entry) => {
+                setSource(entry.source)
+                setName(entry.name)
+                setHistoryView('closed')
+              }}
+            />
+          )}
+        </div>
         <button className="cta" disabled={busy || !name.trim()}>
           {busy ? 'Loading…' : 'Load games'}
         </button>
@@ -267,10 +296,10 @@ function Hero(props: Parameters<typeof SearchForm>[0]) {
 export function Home() {
   const { preset, engine } = usePrefs()
   const engineId = engineIdFor(engine)
-  const [name, setName] = useState(remembered)
+  const [name, setName] = useState(rememberedPlayer)
   const [source, setSource] = useState<Source>(rememberedSource)
   const [query, setQuery] = useState<Query | null>(() =>
-    remembered() ? { source: rememberedSource(), user: remembered() } : null,
+    rememberedPlayer() ? { source: rememberedSource(), user: rememberedPlayer() } : null,
   )
   const queue = useQueue()
   const sync = useSyncState()
@@ -287,7 +316,14 @@ export function Home() {
   const gamesKey = query
     ? `${query.source}|${query.user}|${query.month ?? ''}|${query.count ?? ''}|${query.refresh ?? ''}|${preset}|${engineId}`
     : null
-  const games = useAsync(gamesKey, () => loadGames(query!, preset, engineId))
+  const games = useAsync(gamesKey, async (signal) => {
+    const result = await loadGames(query!, preset, engineId)
+    if (!signal.aborted && query!.refresh !== undefined && result.rows.length > 0) {
+      rememberSearch({ name: query!.user, source: query!.source })
+      requestSync()
+    }
+    return result
+  })
   const data = games.value
   const ids = data?.rows.map((r) => r.id) ?? []
   const summaryKey =
@@ -313,15 +349,17 @@ export function Home() {
     setShowAll(false)
     setTimeControl('all')
     setQuery({ source, user, month: wanted, refresh: Date.now() })
-    write(STORE, user)
-    write(SOURCE, source)
-    requestSync()
   }
 
   async function reviewAll(pgns: string[]) {
     setOpenError('')
     try {
-      await (await getReviewService()).startMany(pgns, preset, engineId)
+      const started = await (await getReviewService()).startMany(pgns, preset, engineId)
+      const skipped = pgns.length - started.length
+      if (skipped > 0) {
+        setOpenError(`Skipped ${skipped} game${skipped === 1 ? '' : 's'} that couldn’t be read.`)
+        setTimeout(() => setOpenError(''), 3000)
+      }
     } catch (e) {
       setOpenError(messageOf(e))
     }

@@ -19,9 +19,34 @@
   font-size: var(--fs-sm);
   font-weight: 600;
 }
-.player select {
-  min-width: 220px;
+.player-picker {
+  width: min(350px, calc(100vw - 120px));
+  min-width: 0;
   color: var(--ink);
+}
+.player-picker-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 var(--s-4);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 400;
+}
+.player-picker-toggle > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.player-picker-toggle:hover {
+  background: var(--surface-3);
+}
+.player-picker-toggle svg {
+  flex: none;
 }
 .insights .lead {
   margin: 0 0 var(--s-6);
@@ -238,8 +263,24 @@
     display: inline;
     font-family: var(--font-display);
   }
-  .player select {
-    min-width: 0;
+  .player {
+    width: 100%;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s-1);
+  }
+  .player-picker {
+    width: 100%;
+  }
+  .player-picker .history-choice {
+    gap: var(--s-2);
+    padding-right: 0;
+    padding-left: var(--s-3);
+    font-size: 0.8125rem;
+    font-weight: 400;
+  }
+  .player-picker .history-forget {
+    width: 36px;
   }
 }
 

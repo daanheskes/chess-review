@@ -21,7 +21,9 @@ import { evalText } from './labels'
 import { mistakePositionsFor, tacticName, tacticTopic } from './insight-facts'
 import { LEGAL_MOVE_HOVER_COLOR, LegalMoveMarker, SQUARE_MARK_COLOR } from './LegalMoveMarker'
 import { NAMED_PIECES, isLight, reducedMotion, VisibleChessboard } from './pieces'
-import { BOARDS, rememberedPlayer, usePrefs } from './prefs'
+import { BOARDS, usePrefs } from './prefs'
+import { PlayerPicker } from './PlayerPicker'
+import { useSelectedSearch } from './search-history'
 import { moveFromText } from './puzzle-input'
 import { ReviewView } from './Review'
 import { getPuzzleService, getReviewService, type StoredReview, type SyncProgress } from './services'
@@ -69,10 +71,12 @@ export function TrainPage({
   const stored = useAsync(`all|${revision}`, async () => [
     ...bestReviews(await (await getReviewService()).allReviews()).values(),
   ])
-  const players = useMemo(() => playersIn((stored.value ?? []).map((s) => s.review)), [stored.value])
-  const [chosen, setChosen] = useState<string | null>(null)
-  const named = (name: string | null) => players.find((p) => p.name.toLowerCase() === name?.toLowerCase())
-  const player = chosen ?? named(asked)?.name ?? named(rememberedPlayer())?.name ?? players[0]?.name ?? null
+  const { entries, selected, select } = useSelectedSearch(asked)
+  const reviewedPlayers = useMemo(() => playersIn((stored.value ?? []).map((s) => s.review)), [stored.value])
+  const player =
+    reviewedPlayers.find((p) => p.name.toLowerCase() === selected?.name.toLowerCase())?.name ??
+    selected?.name ??
+    null
 
   useEffect(() => {
     document.title = 'Train · chessreview'
@@ -84,17 +88,13 @@ export function TrainPage({
       <main className="page train">
         <div className="insights-head">
           <h1>Train</h1>
-          {players.length > 0 && (
-            <label className="player">
-              Player
-              <select value={player ?? ''} onChange={(e) => setChosen(e.target.value)}>
-                {players.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    {p.name} ({p.games} game{p.games === 1 ? '' : 's'})
-                  </option>
-                ))}
-              </select>
-            </label>
+          {selected && (
+            <PlayerPicker
+              entries={entries}
+              selected={selected}
+              onSelect={select}
+              reviewedPlayers={reviewedPlayers}
+            />
           )}
         </div>
         <div className="tabs train-tabs train-view-tabs" role="tablist" aria-label="Training type">

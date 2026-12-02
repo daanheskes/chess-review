@@ -6,9 +6,9 @@ The build output (`apps/web/dist`) is a static site. Nothing runs on a server.
 
 Docker Compose runs an optional sync API and PostgreSQL on this computer. When a chess.com or Lichess
 username is loaded on the Games page, the app automatically pulls matching records and pushes local ones
-in the background, retrying every 30 seconds while open. The `chess-review.xyz` and
-`chess-review-cjo.pages.dev` builds use `https://sync.chess-review.xyz`; other hosts use
-`http://127.0.0.1:8765`. If the server is unavailable, local data and analysis still work.
+in the background, retrying every 30 seconds while open. Only `chess-review.xyz` uses
+`https://sync.chess-review.xyz`; other hosts use `http://127.0.0.1:8765`. If the server is
+unavailable, local data and analysis still work.
 
 The API is **unauthenticated**: anyone who can reach it can read and write records under any username.
 Only reviews from the selected platform and player, and puzzles linked to those reviews, are shared.
@@ -20,9 +20,10 @@ The server validates the review structure, identity, game and positions before a
 requires a matching review before accepting a puzzle. It cannot prove that a client really ran the
 engine. Existing database records are not retroactively validated or deleted.
 
-The API binds to `127.0.0.1:8765`; PostgreSQL has no published port. The default CORS allowlist accepts
-local development and preview origins as well as the two web origins above. An existing
-`CHESSREVIEW_WEB_ORIGINS` override must include the web origin explicitly.
+The API binds to `127.0.0.1:8765`; PostgreSQL binds to `127.0.0.1:5432` for local database tools.
+The default CORS allowlist accepts local development origins and `https://chess-review.xyz`.
+`https://chess-review-cjo.pages.dev` is always rejected, even if included in a
+`CHESSREVIEW_WEB_ORIGINS` override.
 
 The public tunnel makes the API reachable by anyone, not just the two web origins: CORS is not
 authentication. Validation cannot prevent valid-looking fabricated records or prevent someone from
@@ -49,6 +50,12 @@ when Docker runs. To stop or start it manually:
 docker compose --env-file .env.database stop
 docker compose --env-file .env.database up -d
 ```
+
+To inspect the database in DBeaver, create a PostgreSQL connection to `127.0.0.1`, port `5432`,
+database `chessreview`, user `chessreview`, and the `CHESSREVIEW_DB_PASSWORD` value from
+`.env.database`. Open `public` > `Tables` > `shared_records` to view the synced records.
+For an existing installation, run `docker compose --env-file .env.database up -d` to apply the port
+mapping. If port 5432 is already in use, stop the conflicting local service or choose another host port.
 
 The database and password remain on this computer; installing Docker on a Steam Deck does not transfer
 them automatically. Do not expose PostgreSQL through a tunnel. A tunnel must forward HTTP to the sync

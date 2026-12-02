@@ -15,7 +15,8 @@ import { factsFor, tacticName } from './insight-facts'
 import { INSIGHT_ROW_LIMIT, visibleInsightRows } from './insight-rows'
 import { ERRORS, META } from './labels'
 import { openingGroups, openingSlug } from './opening-lines'
-import { rememberedPlayer } from './prefs'
+import { PlayerPicker } from './PlayerPicker'
+import { useSelectedSearch } from './search-history'
 import { getReviewService, type StoredReview } from './services'
 import { shareForReview } from './services/shared-game'
 import { bestReviews } from './services/review-depth'
@@ -40,16 +41,13 @@ const pct = (v: number | null) => (v === null ? '–' : `${v.toFixed(0)}%`)
 export function InsightsPage() {
   const stored = useAsync('all', async () => (await getReviewService()).allReviews())
   const reviews = useMemo(() => [...bestReviews(stored.value ?? []).values()], [stored.value])
-  const players = useMemo(() => playersIn(reviews.map((s) => s.review)), [reviews])
-  const [chosen, setChosen] = useState<string | null>(null)
-  const fallback =
-    players.find((p) => p.name.toLowerCase() === rememberedPlayer().toLowerCase())?.name ??
-    players[0]?.name ??
-    null
-  const player = chosen ?? fallback
+  const { entries, selected, select } = useSelectedSearch()
+  const reviewedPlayers = useMemo(() => playersIn(reviews.map((s) => s.review)), [reviews])
+  const reviewed = reviewedPlayers.find((p) => p.name.toLowerCase() === selected?.name.toLowerCase())
+  const player = reviewed?.name ?? selected?.name ?? null
 
   const [progress, setProgress] = useState<{ key: string; done: number; total: number } | null>(null)
-  const key = player ? `${player}|${reviews.length}` : null
+  const key = player && reviewed?.games ? `${player}|${reviews.length}` : null
   const facts = useAsync(key, (signal) =>
     factsFor(reviews, player!, (done, total) => setProgress({ key: key!, done, total }), signal),
   )
@@ -68,24 +66,22 @@ export function InsightsPage() {
       <main className="page insights">
         <div className="insights-head">
           <h1>Insights</h1>
-          {players.length > 0 && (
-            <label className="player">
-              Player
-              <select value={player ?? ''} onChange={(e) => setChosen(e.target.value)}>
-                {players.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    {p.name} ({p.games} game{p.games === 1 ? '' : 's'})
-                  </option>
-                ))}
-              </select>
-            </label>
+          {selected && (
+            <PlayerPicker
+              entries={entries}
+              selected={selected}
+              onSelect={select}
+              reviewedPlayers={reviewedPlayers}
+            />
           )}
         </div>
         {stored.loading ? (
           <p className="muted">Reading your reviews…</p>
-        ) : players.length === 0 ? (
+        ) : !reviewed?.games ? (
           <div className="empty">
-            <p>No reviewed games on this device yet.</p>
+            <p>
+              {player ? `No reviewed games for ${player} on this device yet.` : 'No searched players yet.'}
+            </p>
             <p className="muted">
               Review a few games and this page shows how your accuracy moves over time, where in the game your
               mistakes happen, which tactics catch you out, and how your openings and time controls go. It is

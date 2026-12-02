@@ -79,7 +79,7 @@ export class ReviewService {
 
   /**
    * Starts reviews for several games, queued in the order given (each start is awaited, so the
-   * queue order is the list's order). Returns their ids.
+   *    queue order is the list's order). Games that can't be read are skipped. Returns the ids of those started.
    */
   async startMany(
     pgns: readonly string[],
@@ -87,7 +87,13 @@ export class ReviewService {
     engineId = this.deps.engineId,
   ): Promise<string[]> {
     const ids: string[] = []
-    for (const pgn of pgns) ids.push(await this.start(pgn, preset, engineId))
+    for (const pgn of pgns) {
+      try {
+        ids.push(await this.start(pgn, preset, engineId))
+      } catch (e) {
+        if (!(e instanceof InvalidPgnError)) throw e
+      }
+    }
     return ids
   }
 

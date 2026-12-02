@@ -43,6 +43,7 @@ test('Brilliant links from Insights retain share data and the selected move', as
     { review, singleReview, pgn },
   )
   await page.goto('/#/insights')
+  await page.reload()
 
   const single = page.getByRole('link', { name: /Open review at Brilliant move/ })
   const expected = 'u=Player&platform=chesscom&depth=quick&game=188450695232&month=2026%2F12'

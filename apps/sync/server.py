@@ -14,6 +14,7 @@ from validation import validate_puzzle, validate_review
 MAX_BODY = 1_000_000
 PAGE_SIZE = 20
 ORIGINS = set(os.environ["ALLOWED_ORIGINS"].split(","))
+BLOCKED_ORIGINS = {"https://chess-review-cjo.pages.dev"}
 USERNAME = re.compile(r"^[a-z0-9_-]{1,30}$")
 
 
@@ -65,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(data, separators=(",", ":")).encode()
         self.send_response(status)
         origin = self.headers.get("Origin")
-        if origin in ORIGINS:
+        if origin in ORIGINS and origin not in BLOCKED_ORIGINS:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
@@ -83,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
         if host not in ("localhost", "127.0.0.1"):
             self.respond(403, {"error": "Invalid host"})
             return False
-        if origin is not None and origin not in ORIGINS:
+        if origin is not None and (origin not in ORIGINS or origin in BLOCKED_ORIGINS):
             self.respond(403, {"error": "Origin not allowed"})
             return False
         return True

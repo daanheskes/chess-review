@@ -12,7 +12,7 @@ services:
       PGDATABASE: chessreview
       PGUSER: chessreview
       PGPASSWORD: ${CHESSREVIEW_DB_PASSWORD:?Set CHESSREVIEW_DB_PASSWORD in .env.database}
-      ALLOWED_ORIGINS: ${CHESSREVIEW_WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,https://chess-review.xyz,https://chess-review-cjo.pages.dev}
+      ALLOWED_ORIGINS: ${CHESSREVIEW_WEB_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173,https://chess-review.xyz}
     ports:
       - '127.0.0.1:8765:8765'
   database:
@@ -22,6 +22,8 @@ services:
       POSTGRES_DB: chessreview
       POSTGRES_USER: chessreview
       POSTGRES_PASSWORD: ${CHESSREVIEW_DB_PASSWORD:?Set CHESSREVIEW_DB_PASSWORD in .env.database}
+    ports:
+      - '127.0.0.1:5432:5432'
     volumes:
       - chessreview-database:/var/lib/postgresql/data
     healthcheck:
