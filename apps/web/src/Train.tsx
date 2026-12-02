@@ -25,6 +25,8 @@ import { BOARDS, rememberedPlayer, usePrefs } from './prefs'
 import { moveFromText } from './puzzle-input'
 import { ReviewView } from './Review'
 import { getPuzzleService, getReviewService, type StoredReview, type SyncProgress } from './services'
+import { useSyncState } from './services/sync'
+import { bestReviews } from './services/review-depth'
 
 const PHASE_NAMES: Record<Phase, string> = {
   opening: 'Opening',
@@ -63,7 +65,10 @@ export function TrainPage({
   perspective: PuzzlePerspective | null
   player: string | null
 }) {
-  const stored = useAsync('all', async () => (await getReviewService()).allReviews())
+  const { revision } = useSyncState()
+  const stored = useAsync(`all|${revision}`, async () => [
+    ...bestReviews(await (await getReviewService()).allReviews()).values(),
+  ])
   const players = useMemo(() => playersIn((stored.value ?? []).map((s) => s.review)), [stored.value])
   const [chosen, setChosen] = useState<string | null>(null)
   const named = (name: string | null) => players.find((p) => p.name.toLowerCase() === name?.toLowerCase())
@@ -185,7 +190,9 @@ function MistakesPanel({
     active && !loading && player
       ? `mistakes|${player}|${tactic ?? ''}|${perspective ?? ''}|${reviews.map((r) => `${r.id}:${r.review.schemaVersion}`).join(',')}`
       : null
-  const result = useAsync(key, (signal) => mistakePositionsFor(reviews, player!, tactic, perspective, undefined, signal))
+  const result = useAsync(key, (signal) =>
+    mistakePositionsFor(reviews, player!, tactic, perspective, undefined, signal),
+  )
   const positions = result.value ?? []
   const current = positions[index]
   const move = current?.stored.review.moves[current.moveIndex]
@@ -225,9 +232,7 @@ function MistakesPanel({
                 {' · '}
                 Move {move.number}
                 {move.color === 'b' ? '…' : '.'} {move.san} ({move.label})
-                {current.tactic
-                  ? ` · ${tacticName(current.tactic.kind, current.tactic.perspective)}`
-                  : ''}
+                {current.tactic ? ` · ${tacticName(current.tactic.kind, current.tactic.perspective)}` : ''}
               </p>
             </div>
             <nav className="mistake-navigation" aria-label="Mistake position navigation">
@@ -279,6 +284,7 @@ function Session({
   tactic: string | null
   perspective: PuzzlePerspective | null
 }) {
+  const { revision } = useSyncState()
   const [records, setRecords] = useState<PuzzleRecord[] | null>(null)
   const [progress, setProgress] = useState<SyncProgress | null>(null)
   const [failed, setFailed] = useState(false)
@@ -325,7 +331,7 @@ function Session({
       stale = true
       controller.abort()
     }
-  }, [player])
+  }, [player, revision])
 
   const focusName = tactic === null ? '' : perspective ? tacticName(tactic, perspective) : tacticTopic(tactic)
   const newPoolRecords = records ? withPool(records, 'miss') : null
@@ -362,7 +368,8 @@ function Session({
 
   const stats = poolRecords ? summarize(poolRecords, now) : null
   const count = newFocused?.filter((r) => r.puzzle !== null).length ?? 0
-  const day = newPoolRecords && puzzleTab === 'new' ? today(newPoolRecords, now, startOfDay(now), DAILY_GOAL) : null
+  const day =
+    newPoolRecords && puzzleTab === 'new' ? today(newPoolRecords, now, startOfDay(now), DAILY_GOAL) : null
   const searching = progress !== null && progress.done < progress.total
 
   return (
@@ -437,8 +444,8 @@ function Session({
                 </p>
                 {unsided > 0 && (
                   <p className="muted">
-                    {unsided} puzzle{unsided === 1 ? '' : 's'} of {tacticTopic(tactic ?? '').toLowerCase()} could
-                    not be sorted into allowed or missed.{' '}
+                    {unsided} puzzle{unsided === 1 ? '' : 's'} of {tacticTopic(tactic ?? '').toLowerCase()}{' '}
+                    could not be sorted into allowed or missed.{' '}
                     <a
                       href={`#/train?tactic=${encodeURIComponent(tactic ?? '')}&u=${encodeURIComponent(player)}`}
                     >
@@ -454,8 +461,8 @@ function Session({
               <div className="empty">
                 <p>No clear puzzles in your games yet.</p>
                 <p className="muted">
-                  A position becomes a puzzle when one move is clearly best. Review more of your games and check
-                  again.
+                  A position becomes a puzzle when one move is clearly best. Review more of your games and
+                  check again.
                 </p>
               </div>
             )

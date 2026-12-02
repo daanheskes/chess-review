@@ -6,6 +6,8 @@ import { usePrefs } from './prefs'
 import { AppHeader } from './AppHeader'
 import { SampleTrace } from './SampleTrace'
 import { Segmented } from './Segmented'
+import { requestSync, useSyncState } from './services/sync'
+import { bestReviews, presetFor } from './services/review-depth'
 import {
   ChessComError,
   LichessError,
@@ -127,8 +129,11 @@ async function loadGames(q: Query, preset: PresetName, engineId: string): Promis
   }
   const service = await getReviewService()
   const ids = await Promise.all(games.map((g) => service.idFor(g.pgn, preset, engineId)))
-  const summaries = await service.summaries(ids)
-  const rows = games.map((game, i) => ({ game, id: ids[i]!, summary: summaries.get(ids[i]!) ?? null }))
+  const best = bestReviews(await service.allReviews())
+  const rows = games.map((game, i) => {
+    const stored = best.get(game.pgn.trim())
+    return { game, id: stored?.id ?? ids[i]!, summary: stored?.summary ?? null }
+  })
   return { user: q.user, months, month, rows }
 }
 
@@ -250,7 +255,7 @@ function Hero(props: Parameters<typeof SearchForm>[0]) {
       <div className="hero-row">
         <p className="lede">
           Chessreview finds the moments that decided your games, names the tactic behind each mistake, and
-          shows what you should have played. The engine runs on your device, so nothing is uploaded.
+          shows what you should have played. The engine runs on your device; uploading is optional.
         </p>
         <SearchForm {...props} />
       </div>
@@ -268,6 +273,7 @@ export function Home() {
     remembered() ? { source: rememberedSource(), user: remembered() } : null,
   )
   const queue = useQueue()
+  const sync = useSyncState()
   const queued = new Map(queue.active.map((a, i) => [a.id, { ...a.state, place: i }]))
   const [opening, setOpening] = useState(false)
   const [openError, setOpenError] = useState('')
@@ -285,11 +291,17 @@ export function Home() {
   const data = games.value
   const ids = data?.rows.map((r) => r.id) ?? []
   const summaryKey =
-    gamesKey === null || data === undefined || queue.completed === 0
+    gamesKey === null || data === undefined || (queue.completed === 0 && sync.revision === 0)
       ? null
-      : `${gamesKey}|summaries|${queue.completed}|${JSON.stringify(ids)}`
-  const summaries = useAsync(summaryKey, async () => (await getReviewService()).summaries(ids))
-  const rows = data?.rows.map((r) => ({ ...r, summary: summaries.value?.get(r.id) ?? r.summary })) ?? null
+      : `${gamesKey}|summaries|${queue.completed}|${sync.revision}|${JSON.stringify(ids)}`
+  const summaries = useAsync(summaryKey, async () =>
+    bestReviews(await (await getReviewService()).allReviews()),
+  )
+  const rows =
+    data?.rows.map((r) => {
+      const stored = summaries.value?.get(r.game.pgn.trim())
+      return stored ? { ...r, id: stored.id, summary: stored.summary } : r
+    }) ?? null
   const busy = games.loading || opening
   const error = games.error ? messageOf(games.error) : openError
   const loaded = data?.user ?? ''
@@ -303,6 +315,7 @@ export function Home() {
     setQuery({ source, user, month: wanted, refresh: Date.now() })
     write(STORE, user)
     write(SOURCE, source)
+    requestSync()
   }
 
   async function reviewAll(pgns: string[]) {
@@ -330,8 +343,14 @@ export function Home() {
     setOpening(true)
     setOpenError('')
     try {
-      const id = await (await getReviewService()).start(pgnText, preset, engineId)
-      openReview(id, me, share)
+      const service = await getReviewService()
+      const stored = bestReviews(await service.allReviews()).get(pgnText.trim())
+      const id = stored?.id ?? (await service.start(pgnText, preset, engineId))
+      openReview(
+        id,
+        me,
+        share && stored ? { ...share, depth: presetFor(stored.review.settings) ?? share.depth } : share,
+      )
     } catch (e) {
       setOpenError(messageOf(e))
       setOpening(false)

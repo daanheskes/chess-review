@@ -18,6 +18,7 @@ import { openingGroups, openingSlug } from './opening-lines'
 import { rememberedPlayer } from './prefs'
 import { getReviewService, type StoredReview } from './services'
 import { shareForReview } from './services/shared-game'
+import { bestReviews } from './services/review-depth'
 
 const PHASE_NAMES: Record<Phase, string> = {
   opening: 'Opening',
@@ -38,7 +39,7 @@ const pct = (v: number | null) => (v === null ? '–' : `${v.toFixed(0)}%`)
 /** Statistics across every game reviewed on this device, for one player. Nothing leaves the device. */
 export function InsightsPage() {
   const stored = useAsync('all', async () => (await getReviewService()).allReviews())
-  const reviews = useMemo(() => stored.value ?? [], [stored.value])
+  const reviews = useMemo(() => [...bestReviews(stored.value ?? []).values()], [stored.value])
   const players = useMemo(() => playersIn(reviews.map((s) => s.review)), [reviews])
   const [chosen, setChosen] = useState<string | null>(null)
   const fallback =

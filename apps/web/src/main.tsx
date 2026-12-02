@@ -7,6 +7,7 @@ import { App } from './App'
 import { registerServiceWorker } from './offline'
 import { getPrefs, setPrefs } from './prefs'
 import { fullEngine } from './services'
+import { startSync } from './services/sync'
 
 // The browser may have cleared the downloaded engine: fall back to the standard one rather than fail.
 if (getPrefs().engine === 'accurate') {
@@ -31,6 +32,7 @@ async function start(): Promise<void> {
   )
 
   registerServiceWorker()
+  startSync()
 }
 
 void start()

@@ -1,0 +1,3 @@
+psycopg[binary]==3.2.9
+python-chess==1.999
+jsonschema==4.25.1

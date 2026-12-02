@@ -139,6 +139,6 @@ export function reviewHash(id: string, me: string | null, share: ReviewShare | n
   return `#/review/${id}${q.size ? `?${q}` : ''}`
 }
 
-export function openReview(id: string, me: string | null, share: ReviewShare | null = null) {
-  location.hash = reviewHash(id, me, share)
+export function openReview(id: string, me: string | null, share: ReviewShare | null = null, initialPly = 0) {
+  location.hash = reviewHash(id, me, share, initialPly)
 }

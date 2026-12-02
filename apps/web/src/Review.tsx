@@ -6,17 +6,19 @@ import {
   formatSpent,
   timeReport,
   moveName,
+  PRESETS,
   winPercent,
   type Counts,
   type Explanation,
   type Label,
   type MoveReview as Move,
   type Phase,
+  type PresetName,
   type Review,
   type Side,
 } from '@chessreview/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { reviewHash, type ReviewShare } from './App'
+import { openReview, reviewHash, type ReviewShare } from './App'
 import { EvalGraph } from './EvalGraph'
 import { EvalBar } from './EvalBar'
 import { explore, fenOf, play, stepTo, targets, type Exploration } from './explore'
@@ -33,6 +35,7 @@ import { overlayFor } from './tactics'
 import { describePosition } from './describe'
 import { formatRemaining } from './services/eta'
 import { engineIdFor, fetchSharedGame, getReviewService } from './services'
+import { compareDepth, presetFor } from './services/review-depth'
 
 const MOVE_LIST_BADGES: ReadonlySet<Label> = new Set([
   'Brilliant',
@@ -164,13 +167,16 @@ export function ReviewView({
   const [tab, setTab] = useState<'moves' | 'report'>('moves')
   const [shareMessage, setShareMessage] = useState('')
   const [pgnMessage, setPgnMessage] = useState('')
+  const [upgradeError, setUpgradeError] = useState('')
+  const [upgrading, setUpgrading] = useState(false)
   // Moves the user is trying out on the board: never stored, never part of the review.
   const [exploring, setExploring] = useState<Exploration | null>(null)
   // A piece picked up by clicking, waiting for a click on where it goes.
   const [picked, setPicked] = useState<string | null>(null)
   const [hoveredSquare, setHoveredSquare] = useState<string | null>(null)
   const [marked, setMarked] = useState<{ fen: string; squares: string[] } | null>(null)
-  const sq = BOARDS[usePrefs().board]
+  const prefs = usePrefs()
+  const sq = BOARDS[prefs.board]
   const orientation = flipped ? 'black' : 'white'
   const n = review.fens.length - 1
 
@@ -354,6 +360,24 @@ export function ReviewView({
     return null
   }
   const when = h.Date && !h.Date.includes('?') ? h.Date.replaceAll('.', '-') : ''
+  const depthName = presetFor(review.settings)
+  const upgradeOptions = (Object.keys(PRESETS) as PresetName[]).filter(
+    (name) => compareDepth(PRESETS[name], review.settings) > 0,
+  )
+  const upgrade = async (preset: PresetName) => {
+    setUpgradeError('')
+    setUpgrading(true)
+    try {
+      const service = await getReviewService()
+      const stored = await service.stored(id)
+      if (!stored) throw new Error('Review PGN is not available on this device.')
+      const next = await service.start(stored.pgn, preset, engineIdFor(prefs.engine))
+      openReview(next, me, share ? { ...share, depth: preset } : null, ply)
+    } catch (error) {
+      setUpgradeError(error instanceof Error ? error.message : 'Could not upgrade this review.')
+      setUpgrading(false)
+    }
+  }
 
   const ReviewContainer = embedded ? 'div' : 'main'
 
@@ -369,6 +393,32 @@ export function ReviewView({
             <span className="pill">{review.result.replace('-', '–')}</span>
             {[h.Termination, opening, when].filter(Boolean).join(', ')}
           </p>
+          {!embedded && compareDepth(review.settings, PRESETS[prefs.preset]) < 0 && (
+            <div>
+              <p className="muted">
+                Review done on{' '}
+                {depthName
+                  ? `${depthName[0]!.toUpperCase()}${depthName.slice(1)}`
+                  : `depth ${review.settings.depth}`}{' '}
+                depth. Upgrade to:
+              </p>
+              {upgradeOptions.map((option) => (
+                <button
+                  key={option}
+                  className="ghost"
+                  disabled={upgrading}
+                  onClick={() => void upgrade(option)}
+                >
+                  {option[0]!.toUpperCase() + option.slice(1)}
+                </button>
+              ))}
+              {upgradeError && (
+                <p className="error" role="alert">
+                  {upgradeError}
+                </p>
+              )}
+            </div>
+          )}
           {share && (
             <p>
               <button className="link" onClick={() => void copyShareLink()}>

@@ -1,0 +1,182 @@
+import { buildReview, emptyBook, exportJson, parseGame, reviewKey, settingsFor } from '@chessreview/core'
+import { expect, test } from '@playwright/test'
+
+test('public sync starts automatically, respects CSP and keeps reviews available when the server is offline', async ({
+  page,
+}) => {
+  const pgn =
+    '[Site "https://lichess.org/syncgame"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0'
+  const game = parseGame(pgn)
+  const settings = settingsFor('standard', 'stockfish-19-lite-single')
+  const review = buildReview(
+    game,
+    game.fens.map(() => ({ cp: 0, mate: null, best: null, secondCp: null, pv: [] })),
+    emptyBook,
+    settings,
+  )
+  const id = await reviewKey(pgn, settings)
+  const value: unknown = JSON.parse(exportJson(id, pgn, review))
+  let requests = 0
+  const messages: string[] = []
+  page.on('console', (message) => messages.push(message.text()))
+  await page.addInitScript(() => {
+    localStorage.setItem('chessreview.user', 'Alice')
+    localStorage.setItem('chessreview.source', 'lichess')
+    localStorage.setItem('chessreview.public-sync', '0')
+  })
+  await page.route('https://lichess.org/api/games/user/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/x-ndjson',
+      body: JSON.stringify({
+        id: 'syncgame',
+        variant: 'standard',
+        speed: 'rapid',
+        status: 'mate',
+        createdAt: 1,
+        lastMoveAt: 1,
+        winner: 'white',
+        players: { white: { user: { name: 'Alice' } }, black: { user: { name: 'Bob' } } },
+        pgn,
+      }),
+    })
+  })
+  await page.route('http://127.0.0.1:8765/**', async (route) => {
+    requests++
+    await route.fulfill({
+      json: { items: [{ kind: 'review', key: id, value }], next: null },
+      headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
+    })
+  })
+  await page.goto('/#/')
+  await expect(page.locator('.gamerow')).toHaveCount(1)
+  await expect(page.locator('.gamerow.reviewed')).toHaveCount(1)
+  expect(requests).toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await expect(page.getByText('Sync public reviews and puzzles')).toHaveCount(0)
+
+  await page.unroute('http://127.0.0.1:8765/**')
+  await page.route('http://127.0.0.1:8765/**', (route) => route.abort('failed'))
+  await page.reload()
+  await expect.poll(() => messages.some((message) => message.includes('Sync unavailable'))).toBe(true)
+  await expect(page.locator('.gamerow.reviewed')).toHaveCount(1)
+
+  await page.unroute('http://127.0.0.1:8765/**')
+  const previousRequests = requests
+  await page.route('http://127.0.0.1:8765/**', (route) => {
+    requests++
+    return route.fulfill({
+      json: { items: [{ kind: 'review', key: id, value }], next: null },
+      headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
+    })
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect.poll(() => requests).toBeGreaterThan(previousRequests)
+})
+
+test('the deployed site can reach its named sync origin under the production CSP', async ({ page }) => {
+  let requests = 0
+  await page.addInitScript(() => {
+    localStorage.setItem('chessreview.user', 'Alice')
+    localStorage.setItem('chessreview.source', 'lichess')
+  })
+  await page.route('https://chess-review.xyz/**', async (route) => {
+    const url = new URL(route.request().url())
+    const local = new URL(`${url.pathname}${url.search}`, 'http://127.0.0.1:4173')
+    await route.fulfill({ response: await route.fetch({ url: local.href }) })
+  })
+  await page.route('https://lichess.org/api/games/user/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: '' }),
+  )
+  await page.route('https://sync.chess-review.xyz/**', async (route) => {
+    requests++
+    await route.fulfill({
+      json: { items: [], next: null },
+      headers: { 'Access-Control-Allow-Origin': 'https://chess-review.xyz' },
+    })
+  })
+  await page.goto('https://chess-review.xyz/#/')
+  await expect.poll(() => requests).toBeGreaterThan(0)
+})
+
+test('shows the deepest review and offers upgrades for a shallower one', async ({ page }) => {
+  const pgn =
+    '[Site "https://lichess.org/depthgame"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 1-0'
+  const game = parseGame(pgn)
+  const records = await Promise.all(
+    (['quick', 'deep'] as const).map(async (preset) => {
+      const settings = settingsFor(preset, 'stockfish-19-lite-single')
+      const review = buildReview(
+        game,
+        game.fens.map(() => ({ cp: 0, mate: null, best: null, secondCp: null, pv: [] })),
+        emptyBook,
+        settings,
+      )
+      const id = await reviewKey(pgn, settings)
+      return { kind: 'review', key: id, value: JSON.parse(exportJson(id, pgn, review)) as unknown }
+    }),
+  )
+  let deepAvailable = false
+  await page.addInitScript(() => {
+    localStorage.setItem('chessreview.user', 'Alice')
+    localStorage.setItem('chessreview.source', 'lichess')
+    localStorage.setItem('chessreview.prefs', JSON.stringify({ preset: 'standard' }))
+  })
+  await page.route('https://lichess.org/api/games/user/**', (route) =>
+    route.fulfill({
+      contentType: 'application/x-ndjson',
+      body: JSON.stringify({
+        id: 'depthgame',
+        variant: 'standard',
+        speed: 'rapid',
+        status: 'mate',
+        createdAt: 1,
+        lastMoveAt: 1,
+        winner: 'white',
+        players: { white: { user: { name: 'Alice' } }, black: { user: { name: 'Bob' } } },
+        pgn,
+      }),
+    }),
+  )
+  await page.route('http://127.0.0.1:8765/**', (route) =>
+    route.fulfill({
+      json: { items: deepAvailable ? records : [records[0]], next: null },
+      headers: { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4173' },
+    }),
+  )
+  await page.goto('/#/')
+  await expect(page.locator('.gamerow.reviewed')).toHaveCount(1)
+  await page.locator('.gamerow').click()
+  await expect(page.getByText('Review done on Quick depth.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Standard', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Deep', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Standard', exact: true }).click()
+  const standardId = await reviewKey(pgn, settingsFor('standard', 'stockfish-19-lite-single'))
+  await expect(page).toHaveURL(new RegExp(standardId))
+  await expect(page.getByRole('heading', { name: 'Alice vs Bob' })).toBeVisible({ timeout: 60_000 })
+
+  deepAvailable = true
+  await page.goto('/#/')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect
+    .poll(async () =>
+      page.evaluate(async (id) => {
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open('chessreview')
+          request.onsuccess = () => resolve(request.result)
+          request.onerror = () => reject(request.error ?? new Error('Could not open review storage.'))
+        })
+        return new Promise<boolean>((resolve, reject) => {
+          const request = db.transaction('reviews').objectStore('reviews').get(id)
+          request.onsuccess = () => resolve(!!request.result)
+          request.onerror = () => reject(request.error ?? new Error('Could not read review storage.'))
+        })
+      }, records[1]!.key),
+    )
+    .toBe(true)
+  await page.locator('.gamerow').click()
+  await expect(page).toHaveURL(new RegExp(records[1]!.key))
+  await expect(page.getByText('Review done on Quick depth.')).toHaveCount(0)
+  await page.goto('/#/insights')
+  await expect(page.getByRole('option', { name: 'Alice (1 game)' })).toBeAttached()
+})

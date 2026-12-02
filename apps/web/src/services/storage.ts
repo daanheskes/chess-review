@@ -34,6 +34,7 @@ export interface StoredRequest {
 export interface ReviewStore {
   getReview(id: string): Promise<StoredReview | undefined>
   putReview(r: StoredReview): Promise<void>
+  putReviewIfMissing(r: StoredReview): Promise<boolean>
   summaries(ids: readonly string[]): Promise<Map<string, Summary>>
   /** Every stored review, for statistics across games. */
   allReviews(): Promise<StoredReview[]>
@@ -47,6 +48,17 @@ export interface ReviewStore {
   /** Puzzles made from the player's mistakes. Each holds its own copy of the position, so it outlives its review. */
   allPuzzles(): Promise<PuzzleRecord[]>
   putPuzzles(records: readonly PuzzleRecord[]): Promise<void>
+  mergePuzzles(records: readonly PuzzleRecord[]): Promise<boolean>
+}
+
+export function newerPuzzle(incoming: PuzzleRecord, current: PuzzleRecord | undefined): boolean {
+  if (!current) return true
+  const incomingTime = incoming.progress.lastAt ?? 0
+  const currentTime = current.progress.lastAt ?? 0
+  return (
+    incomingTime > currentTime ||
+    (incomingTime === currentTime && current.puzzle === null && incoming.puzzle !== null)
+  )
 }
 
 export function summarize(review: Review): Summary {
@@ -64,6 +76,11 @@ export function memoryStore(): ReviewStore {
   return {
     getReview: async (id) => reviews.get(id),
     putReview: async (r) => void reviews.set(r.id, r),
+    putReviewIfMissing: async (r) => {
+      if (reviews.has(r.id)) return false
+      reviews.set(r.id, r)
+      return true
+    },
     summaries: async (ids) =>
       new Map(ids.flatMap((id) => (reviews.has(id) ? [[id, reviews.get(id)!.summary] as const] : []))),
     allReviews: async () => [...reviews.values()],
@@ -76,6 +93,16 @@ export function memoryStore(): ReviewStore {
     },
     allPuzzles: async () => [...puzzles.values()],
     putPuzzles: async (rs) => void rs.forEach((r) => puzzles.set(r.id, r)),
+    mergePuzzles: async (rs) => {
+      let changed = false
+      for (const r of rs) {
+        if (newerPuzzle(r, puzzles.get(r.id))) {
+          puzzles.set(r.id, r)
+          changed = true
+        }
+      }
+      return changed
+    },
   }
 }
 
@@ -99,6 +126,13 @@ export async function indexedDbStore(name = 'chessreview'): Promise<ReviewStore>
   return {
     getReview: (id) => db.get('reviews', id),
     putReview: async (r) => void (await db.put('reviews', r)),
+    putReviewIfMissing: async (r) => {
+      const tx = db.transaction('reviews', 'readwrite')
+      const exists = (await tx.store.getKey(r.id)) !== undefined
+      if (!exists) await tx.store.put(r)
+      await tx.done
+      return !exists
+    },
     summaries: async (ids) => {
       const out = new Map<string, Summary>()
       const tx = db.transaction('reviews')
@@ -125,6 +159,18 @@ export async function indexedDbStore(name = 'chessreview'): Promise<ReviewStore>
       const tx = db.transaction('puzzles', 'readwrite')
       for (const r of rs) void tx.store.put(r)
       await tx.done
+    },
+    mergePuzzles: async (rs) => {
+      const tx = db.transaction('puzzles', 'readwrite')
+      let changed = false
+      for (const r of rs) {
+        if (newerPuzzle(r, await tx.store.get(r.id))) {
+          await tx.store.put(r)
+          changed = true
+        }
+      }
+      await tx.done
+      return changed
     },
   }
 }

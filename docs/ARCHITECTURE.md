@@ -2,7 +2,8 @@
 
 chessreview analyses chess games in the browser: it runs Stockfish in Web Workers on the visitor's
 own CPU, turns the evaluations into move labels and accuracy, and keeps the results in IndexedDB.
-There is no backend. The whole product is a static site.
+The product is a static site and works without a backend. An optional Docker service can share reviews
+and puzzles; it is not required for analysis or offline use.
 
 ## Layout
 
@@ -65,6 +66,9 @@ games; `scripts/make_fixtures.py` regenerates them when the rules change.
 `reviewKey(pgn, settings)` hashes the PGN, depth, node limit, hash size, engine build and
 `ANALYSIS_VERSION`. Same inputs, same id, on any device. When the rules or the `Review` shape change,
 bump `ANALYSIS_VERSION`: old ids stop matching and stale stored reviews are pruned at startup.
+The game list, insights and training select the deepest locally stored review for the same trimmed PGN,
+regardless of the selected preset or engine. A shallower review offers upgrades when the selected preset
+is deeper.
 
 ### 7. Persistence and resilience
 
@@ -79,6 +83,21 @@ memory ran short, the pool then runs with one worker fewer, and its starting siz
 A service worker (`apps/web/sw/`, generated per build by `scripts/precache.mjs`) caches the whole build,
 so a pasted PGN can be reviewed offline. A new version waits until the user chooses to reload into it.
 See `docs/adr/0007-offline-and-low-end-devices.md`.
+
+The optional local sync service (`apps/sync/`) stores publicly readable and writable reviews and puzzles
+in PostgreSQL. It starts automatically using the last selected platform and username and retries in the
+background without blocking local work. Remote reviews are checked by `importJson` before
+being stored; puzzle records are validated too. For each game, the client uploads only a review deeper
+than the server's best; the server enforces this under a per-game transaction lock. Older review IDs stay
+available for existing links and puzzles. Puzzles whose local review was not uploaded use the matching
+server review ID. Matching reviews are added without replacing local reviews;
+for puzzle progress the record with the later `lastAt` wins. Concurrent offline answers can therefore
+overwrite one another, and device clocks need to be correct. Puzzles without a matching review remain
+local because their original platform cannot be established. Reviews made with incompatible analysis
+rules are skipped and reported. Openings, settings, tokens and unfinished analysis requests are never
+synchronized. The server validates complete reviews against their PGNs and requires an existing matching
+review for puzzles; this checks structure, not whether an engine was actually run. See `docs/DEPLOY.md`
+for deployment and security limitations.
 
 ### 8. The lite engine, and the path to the full one
 
@@ -224,7 +243,8 @@ requires a server-side proxy.
 ## Changing the rules
 
 1. Change `reference/python/src/chessreview/analysis.py`.
-2. Bump `ANALYSIS_VERSION` in `packages/core/src/rules.ts`.
+2. Bump `ANALYSIS_VERSION` in `packages/core/src/rules.ts` and update the sync server's supported
+   version and validation schema in `apps/sync/validation.py`.
 3. Regenerate fixtures (`reference/python/README.md`) and make `packages/core` match. When only the
    classification changed (not what the engine is asked), `scripts/reclassify_fixtures.py` rebuilds
    the expected reviews from the recorded engine output, with no engine or network.
@@ -235,11 +255,13 @@ Adding a label means: the `LABELS` list and `GLYPH` in core, the rule in `buildR
 
 ## Security
 
-No backend or local product accounts; opening training has an optional direct Lichess OAuth PKCE
+No local product accounts; opening training has an optional direct Lichess OAuth PKCE
 connection. The deployed site sets a strict Content-Security-Policy
 (`apps/web/public/_headers`): scripts and workers from the same origin only, `wasm-unsafe-eval` for the
 engine, and `connect-src` limited to `api.chess.com`, `lichess.org` and
-`explorer.lichess.org`. Browser regression checks run under that policy. The engine is GPL-3.0 software,
+`explorer.lichess.org`, `http://127.0.0.1:8765` and `https://sync.chess-review.xyz` for sync. Browser
+regression checks run under that policy. The sync service is unauthenticated; when exposed through a
+public tunnel, anyone can read or write valid-looking records and consume server resources. The engine is GPL-3.0 software,
 so the project is GPL-3.0-or-later and ships the licence and source pointers with the engine files.
 
 ## Known limits and next steps

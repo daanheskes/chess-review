@@ -2,7 +2,8 @@
 
 Chess game review that runs entirely in your browser: move labels (brilliant, great, book, best … blunder,
 miss), accuracy, a win-chance graph, accuracy by phase and a plain-language summary. Stockfish runs in Web
-Workers on your own CPU, so there is no server, no account, and your games never leave your device.
+Workers on your own CPU. By default there is no server or account, and your games never leave your device.
+An optional local server can share reviews and puzzles; see [deployment](docs/DEPLOY.md).
 
 Import games from a chess.com or Lichess username, or paste any PGN. "Review all new games" queues every
 unreviewed game in the list; the queue keeps going if you leave the page and picks up again after a

@@ -2,6 +2,60 @@
 
 The build output (`apps/web/dist`) is a static site. Nothing runs on a server.
 
+## Optional local sync server
+
+Docker Compose runs an optional sync API and PostgreSQL on this computer. When a chess.com or Lichess
+username is loaded on the Games page, the app automatically pulls matching records and pushes local ones
+in the background, retrying every 30 seconds while open. The `chess-review.xyz` and
+`chess-review-cjo.pages.dev` builds use `https://sync.chess-review.xyz`; other hosts use
+`http://127.0.0.1:8765`. If the server is unavailable, local data and analysis still work.
+
+The API is **unauthenticated**: anyone who can reach it can read and write records under any username.
+Only reviews from the selected platform and player, and puzzles linked to those reviews, are shared.
+Puzzles without a matching review, opening progress, settings, Lichess tokens and pending analyses stay
+local. Puzzle progress uses the latest answer timestamp; concurrent offline answers can overwrite one
+another and require accurate device clocks.
+Reviews made with incompatible analysis rules are not imported, and their count is logged in the browser.
+The server validates the review structure, identity, game and positions before accepting a review, and
+requires a matching review before accepting a puzzle. It cannot prove that a client really ran the
+engine. Existing database records are not retroactively validated or deleted.
+
+The API binds to `127.0.0.1:8765`; PostgreSQL has no published port. The default CORS allowlist accepts
+local development and preview origins as well as the two web origins above. An existing
+`CHESSREVIEW_WEB_ORIGINS` override must include the web origin explicitly.
+
+The public tunnel makes the API reachable by anyone, not just the two web origins: CORS is not
+authentication. Validation cannot prevent valid-looking fabricated records or prevent someone from
+filling the disk or overloading the server. There are no request or storage quotas. Do not publish it
+unless these risks are accepted; use authentication and abuse protection for a protected deployment.
+
+Install and start Docker Desktop (or Docker Engine with Compose). In PowerShell 7, from the repository
+root, create a local password file once, then start the database:
+
+```powershell
+if (Test-Path .env.database) { throw 'Keep the existing .env.database; do not overwrite its password.' }
+$bytes = [byte[]]::new(32)
+[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+"CHESSREVIEW_DB_PASSWORD=$([Convert]::ToHexString($bytes))" | Set-Content -Encoding ascii .env.database
+docker compose --env-file .env.database up -d --build
+docker compose --env-file .env.database ps
+```
+
+`.env.database` is ignored by Git; do not share or commit it. The named Docker volume retains the
+database across container restarts. Stopping the computer stops the database; Docker starts it again
+when Docker runs. To stop or start it manually:
+
+```powershell
+docker compose --env-file .env.database stop
+docker compose --env-file .env.database up -d
+```
+
+The database and password remain on this computer; installing Docker on a Steam Deck does not transfer
+them automatically. Do not expose PostgreSQL through a tunnel. A tunnel must forward HTTP to the sync
+service, not the database. After updating the server code, rebuild and recreate the sync service with
+`docker compose --env-file .env.database up -d --build sync`; publishing web changes requires a new
+Pages deployment too.
+
 ## Cloudflare Pages (recommended)
 
 Free, unlimited bandwidth, applies `_headers`, and no card is needed.

@@ -13,6 +13,10 @@ let puzzles: Promise<PuzzleService> | undefined
 let live: LiveAnalysis | undefined
 const hosts = new Map<string, EngineHost>()
 
+export function getStore(): Promise<ReviewStore> {
+  return (store ??= openStore())
+}
+
 /** One pool per engine build, made on first use: reviews and live analysis share it. */
 function hostFor(id: string): EngineHost {
   let host = hosts.get(id)
@@ -28,7 +32,7 @@ async function engineHost(id: string): Promise<EngineHost> {
 
 /** The app-wide review service, created on first use. */
 export function getReviewService(): Promise<ReviewService> {
-  service ??= (store ??= openStore()).then((store) => {
+  service ??= getStore().then((store) => {
     const s = new ReviewService({ store, engine: engineHost, loadBook, engineId: ENGINE_ID })
     // Reviews left unfinished last time (a batch, a closed tab) carry on in the background.
     void s.resumePending()
@@ -39,7 +43,7 @@ export function getReviewService(): Promise<ReviewService> {
 
 /** The app-wide puzzle service. It shares the review store and the shipped engine. */
 export function getPuzzleService(): Promise<PuzzleService> {
-  return (puzzles ??= (store ??= openStore()).then(
+  return (puzzles ??= getStore().then(
     (s) => new PuzzleService({ store: s, engine: (work) => hostFor(ENGINE_ID).use(work) }),
   ))
 }

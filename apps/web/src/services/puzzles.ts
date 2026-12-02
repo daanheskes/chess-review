@@ -19,6 +19,7 @@ import {
   type PuzzleRecord,
 } from '@chessreview/core'
 import type { ReviewStore } from './storage'
+import { bestReviews } from './review-depth'
 
 /** How hard each candidate is searched to prove its best move is the only good one. */
 export const PUZZLE_LIMITS: PuzzleLimits = { depth: 18, nodes: 3_000_000 }
@@ -144,7 +145,7 @@ export class PuzzleService {
       tactic: string | null
       perspective: PuzzleRecord['perspective']
     }[] = []
-    for (const s of await this.deps.store.allReviews()) {
+    for (const s of bestReviews(await this.deps.store.allReviews()).values()) {
       const side = sideOf(s.review, player)
       if (!side) continue
       for (const candidate of puzzleCandidates(s.review, side)) {

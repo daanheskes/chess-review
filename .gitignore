@@ -12,3 +12,4 @@ apps/web/public/engine/
 packages/core/src/book-data.ts
 test-results/
 playwright-report/
+.env.database
