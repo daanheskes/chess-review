@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { gameCount, HistoryChevron, HistoryList } from './HistoryList'
+import { gameCount, HistoryChevron, HistoryList, PlatformIcon } from './HistoryList'
 import { SITE, type SearchedPlayer } from './search-history'
 
 export function PlayerPicker({
@@ -40,9 +40,7 @@ export function PlayerPicker({
             <span>
               {selected.name} ({gameCount(gamesFor(selected.name))})
             </span>
-            <span className="history-site" aria-label={SITE[selected.source]}>
-              {selected.source === 'chesscom' ? 'C' : 'L'}
-            </span>
+            <PlatformIcon source={selected.source} />
             <HistoryChevron />
           </button>
           {open && (

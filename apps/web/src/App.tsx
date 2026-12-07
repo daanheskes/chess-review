@@ -74,10 +74,19 @@ function trainFocus(hash: string): {
 
 export function App({ lichessLoginError = null }: { lichessLoginError?: string | null }) {
   const [hash, setHash] = useState(location.hash)
+  const [historyVersion, setHistoryVersion] = useState(0)
   useEffect(() => {
     const on = () => setHash(location.hash)
+    const onPop = () => {
+      setHash(location.hash)
+      setHistoryVersion((version) => version + 1)
+    }
     addEventListener('hashchange', on)
-    return () => removeEventListener('hashchange', on)
+    addEventListener('popstate', onPop)
+    return () => {
+      removeEventListener('hashchange', on)
+      removeEventListener('popstate', onPop)
+    }
   }, [])
 
   const updateReady = useUpdateReady()
@@ -120,7 +129,7 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
       ) : route ? (
         <ReviewPage id={route.id} me={route.me} share={route.share} initialPly={route.initialPly} />
       ) : (
-        <Home />
+        <Home key={historyVersion} />
       )}
     </>
   )

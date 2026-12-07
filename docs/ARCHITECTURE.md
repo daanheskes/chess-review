@@ -94,8 +94,8 @@ See `docs/adr/0007-offline-and-low-end-devices.md`.
 
 The optional local sync service (`apps/sync/`) stores publicly readable and writable reviews and puzzles
 in PostgreSQL. It starts automatically using the last selected platform and username and retries in the
-background without blocking local work. A lightweight server index marks compatible reviews in the game
-list before their full records are downloaded; those rows can be opened once stored locally. Unreadable
+background without blocking local work or showing sync status. Downloaded reviews appear in the game
+list once stored locally. Unreadable
 games are marked corrupt and excluded from the review queue. Remote reviews are checked by `importJson` before
 being stored; puzzle records are validated too. For each game, the client uploads only a review deeper
 than the server's best; the server enforces this under a per-game transaction lock. Older review IDs stay
@@ -254,7 +254,8 @@ requires a server-side proxy.
 
 1. Change `reference/python/src/chessreview/analysis.py`.
 2. Bump `ANALYSIS_VERSION` in `packages/core/src/rules.ts` and update the sync server's supported
-   version and validation schema in `apps/sync/validation.py`.
+   versions and validation schema in `apps/sync/validation.py`. Keep older supported versions when
+   their record shapes remain valid, and run the sync server validation tests.
 3. Regenerate fixtures (`reference/python/README.md`) and make `packages/core` match. When only the
    classification changed (not what the engine is asked), `scripts/reclassify_fixtures.py` rebuilds
    the expected reviews from the recorded engine output, with no engine or network.

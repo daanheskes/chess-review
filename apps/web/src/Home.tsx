@@ -199,7 +199,7 @@ function SearchForm({
   name: string
   setName: (n: string) => void
   busy: boolean
-  onSearch: (user: string) => void
+  onSearch: (user: string, wanted?: string, platform?: Source) => void
   compact: boolean
 }) {
   const history = useSearchHistory()
@@ -273,6 +273,7 @@ function SearchForm({
                 setSource(entry.source)
                 setName(entry.name)
                 setHistoryView('closed')
+                onSearch(entry.name, undefined, entry.source)
               }}
             />
           )}
@@ -302,14 +303,31 @@ function Hero(props: Parameters<typeof SearchForm>[0]) {
   )
 }
 
+function playerFromUrl(): { name: string; source: Source } | null {
+  const platform = new URLSearchParams(location.search).get('platform')
+  const match = location.pathname.match(/^\/([^/]+)$/)
+  if (!match || (platform !== 'c' && platform !== 'l')) return null
+  try {
+    const name = decodeURIComponent(match[1]!).trim()
+    return name && !name.includes('/') ? { name, source: platform === 'c' ? 'chesscom' : 'lichess' } : null
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error
+    return null
+  }
+}
+
 export function Home() {
   const { preset, engine } = usePrefs()
   const engineId = engineIdFor(engine)
-  const [name, setName] = useState(rememberedPlayer)
-  const [source, setSource] = useState<Source>(rememberedSource)
-  const [query, setQuery] = useState<Query | null>(() =>
-    rememberedPlayer() ? { source: rememberedSource(), user: rememberedPlayer() } : null,
-  )
+  const [initialPlayer] = useState(() => playerFromUrl())
+  const [name, setName] = useState(() => initialPlayer?.name ?? rememberedPlayer())
+  const [source, setSource] = useState<Source>(() => initialPlayer?.source ?? rememberedSource())
+  const [query, setQuery] = useState<Query | null>(() => {
+    const user = initialPlayer?.name ?? rememberedPlayer()
+    return user
+      ? { source: initialPlayer?.source ?? rememberedSource(), user, ...(initialPlayer ? { refresh: 0 } : {}) }
+      : null
+  })
   const queue = useQueue()
   const sync = useSyncState()
   const queued = new Map(queue.active.map((a, i) => [a.id, { ...a.state, place: i }]))
@@ -327,9 +345,18 @@ export function Home() {
     : null
   const games = useAsync(gamesKey, async (signal) => {
     const result = await loadGames(query!, preset, engineId)
-    if (!signal.aborted && query!.refresh !== undefined && result.rows.length > 0) {
-      rememberSearch({ name: query!.user, source: query!.source })
-      requestSync()
+    if (!signal.aborted) {
+      if (query!.refresh !== undefined && result.rows.length > 0) {
+        rememberSearch({ name: query!.user, source: query!.source })
+        requestSync()
+      }
+      const url = `/${encodeURIComponent(query!.user)}?platform=${query!.source === 'chesscom' ? 'c' : 'l'}`
+      if (`${location.pathname}${location.search}` !== url) {
+        if (query!.refresh === undefined) history.replaceState(null, '', url)
+        else history.pushState(null, '', url)
+      } else if (location.hash === '#/') {
+        history.replaceState(null, '', url)
+      }
     }
     return result
   })
@@ -353,11 +380,11 @@ export function Home() {
   const months = data?.months ?? []
   const month = data?.month ?? null
 
-  function search(user: string, wanted?: string) {
+  function search(user: string, wanted?: string, platform: Source = source) {
     setOpenError('')
     setShowAll(false)
     setTimeControl('all')
-    setQuery({ source, user, month: wanted, refresh: Date.now() })
+    setQuery((previous) => ({ source: platform, user, month: wanted, refresh: (previous?.refresh ?? 0) + 1 }))
   }
 
   async function reviewAll(pgns: string[]) {
@@ -404,34 +431,29 @@ export function Home() {
     }
   }
 
-  const matchingSync =
-    query && sync.source === query.source && sync.player === query.user.trim().toLowerCase()
   const everything = (rows ?? []).map((r) => ({
     ...r,
     o: outcome(r.game, loaded),
-    remote: !!matchingSync && sync.remoteGames.has(r.game.pgn.trim()),
   }))
   const timeControls = [...new Set(everything.map((r) => r.game.timeClass))].sort((a, b) =>
     a.localeCompare(b),
   )
-  const fresh = everything
-    .filter((r) => !r.summary && !r.remote && !r.corrupt && !queued.has(r.id))
-    .map((r) => r.game.pgn)
+  const fresh = everything.filter((r) => !r.summary && !r.corrupt && !queued.has(r.id)).map((r) => r.game.pgn)
   const tally = (tone: string) => everything.filter((r) => r.o.tone === tone).length
   const hasSide = everything.some((r) => r.o.side)
-  const reviewed = everything.filter((r) => r.summary || r.remote).length
+  const reviewed = everything.filter((r) => r.summary).length
   const counts: Record<Filter, number> = {
     all: everything.length,
     reviewed,
-    new: everything.filter((r) => !r.summary && !r.remote && !r.corrupt).length,
+    new: everything.filter((r) => !r.summary && !r.corrupt).length,
     won: tally('won'),
     lost: tally('lost'),
   }
   const view = everything.filter(
     (r) =>
       filter === 'all' ||
-      (filter === 'reviewed' && (r.summary || r.remote)) ||
-      (filter === 'new' && !r.summary && !r.remote && !r.corrupt) ||
+      (filter === 'reviewed' && r.summary) ||
+      (filter === 'new' && !r.summary && !r.corrupt) ||
       (filter === 'won' && r.o.tone === 'won') ||
       (filter === 'lost' && r.o.tone === 'lost'),
   )
@@ -471,12 +493,6 @@ export function Home() {
         {error && (
           <p className="error" role="alert">
             {error}
-          </p>
-        )}
-
-        {matchingSync && sync.downloading && (
-          <p className="muted" role="status">
-            {sync.message}
           </p>
         )}
 
@@ -551,11 +567,7 @@ export function Home() {
                   ))}
                 </select>
                 {fresh.length > 0 && (
-                  <button
-                    className="cta reviewall"
-                    disabled={busy || (!!matchingSync && sync.checking)}
-                    onClick={() => void reviewAll(fresh)}
-                  >
+                  <button className="cta reviewall" disabled={busy} onClick={() => void reviewAll(fresh)}>
                     Review all {fresh.length} new game{fresh.length === 1 ? '' : 's'}
                   </button>
                 )}
@@ -574,7 +586,7 @@ export function Home() {
               <div key={day.key} className="day">
                 <h3 className="day-label">{day.label}</h3>
                 <ul>
-                  {day.rows.map(({ game: g, id, summary, corrupt, remote, o }) => {
+                  {day.rows.map(({ game: g, id, summary, corrupt, o }) => {
                     const opp = o.side === 'black' ? g.white : g.black
                     const oppRating = o.side === 'black' ? g.whiteRating : g.blackRating
                     const acc = summary && o.side ? summary.accuracy[o.side] : null
@@ -587,10 +599,8 @@ export function Home() {
                     return (
                       <li key={id}>
                         <button
-                          className={`gamerow${summary || remote ? ' reviewed' : ''}${!summary && (remote || corrupt) ? ' unavailable' : ''}`}
-                          disabled={
-                            busy || (!summary && (remote || !!corrupt || (!!matchingSync && sync.checking)))
-                          }
+                          className={`gamerow${summary ? ' reviewed' : ''}${!summary && corrupt ? ' unavailable' : ''}`}
+                          disabled={busy || (!summary && !!corrupt)}
                           title={!summary && corrupt ? `Corrupt game: ${corrupt}` : undefined}
                           onClick={() => {
                             const platform = query!.source
@@ -633,15 +643,7 @@ export function Home() {
                           </span>
                           <span className="g-spark">{spark && <Spark data={spark} />}</span>
                           <span className={`g-action${summary ? ' done' : ''}`}>
-                            {summary
-                              ? 'Open'
-                              : remote
-                                ? sync.downloading
-                                  ? 'Fetching…'
-                                  : 'Unavailable'
-                                : corrupt
-                                  ? 'Corrupt'
-                                  : actionFor(queued.get(id))}
+                            {summary ? 'Open' : corrupt ? 'Corrupt' : actionFor(queued.get(id))}
                           </span>
                         </button>
                       </li>

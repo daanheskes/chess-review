@@ -2,6 +2,8 @@ import copy
 import hashlib
 import json
 import os
+from pathlib import Path
+import re
 import threading
 import unittest
 from http.client import HTTPConnection
@@ -72,6 +74,27 @@ def puzzle_fixture(review):
 
 
 class ValidationTests(unittest.TestCase):
+    def test_current_and_older_analysis_versions_use_their_own_keys(self):
+        rules = (Path(__file__).resolve().parents[2] / "packages" / "core" / "src" / "rules.ts").read_text()
+        current = int(re.search(r"export const ANALYSIS_VERSION = (\d+)", rules).group(1))
+        for version in (5, current):
+            review = review_fixture()
+            review["review"]["schemaVersion"] = version
+            review["id"] = hashlib.sha256(
+                f'{review["pgn"]}|14|400000|16|test-engine|v{version}'.encode()
+            ).hexdigest()[:16]
+            with self.subTest(version=version):
+                validate_review(review, review["id"], "lichess", "alice")
+                validate_review(compact_review_file(review), review["id"], "lichess", "alice")
+                wrong_key = copy.deepcopy(review)
+                wrong_key["review"]["schemaVersion"] = 6 if version != 6 else 5
+                with self.assertRaises(ValueError):
+                    validate_review(wrong_key, wrong_key["id"], "lichess", "alice")
+
+        review["review"]["schemaVersion"] = current + 1
+        with self.assertRaises(ValueError):
+            validate_review(review, review["id"], "lichess", "alice")
+
     def test_complete_review_and_puzzle_are_accepted(self):
         review = review_fixture()
         puzzle = puzzle_fixture(review)

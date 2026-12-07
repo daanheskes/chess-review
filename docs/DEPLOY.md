@@ -75,8 +75,8 @@ The database and password remain on this computer; installing Docker on a Steam 
 them automatically. Do not expose PostgreSQL through a tunnel. A tunnel must forward HTTP to the sync
 service, not the database. After updating the server code, rebuild and recreate the sync service with
 `docker compose --env-file .env.database up -d --build sync`; publishing web changes requires a new
-Pages deployment too. The web client requires the current server's `/v1/review-index` endpoint to sync
-and show reviews before downloading them. The sync API accepts both legacy version 1 and compact version 2 review records,
+Pages deployment too. The web client requires the current server's `/v1/review-index` endpoint to sync.
+Reviews appear in the game list after download. The sync API accepts both legacy version 1 and compact version 2 review records,
 so deploy the updated API before publishing the web build that sends version 2.
 
 ## Cloudflare Pages (recommended)

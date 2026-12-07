@@ -6,7 +6,7 @@ from jsonschema import Draft202012Validator
 
 LABELS = ["Brilliant", "Great", "Book", "Best", "Excellent", "Good", "Inaccuracy", "Mistake", "Miss", "Blunder"]
 PHASES = ["opening", "middlegame", "endgame"]
-ANALYSIS_VERSION = 5
+SUPPORTED_ANALYSIS_VERSIONS = (5, 6, 7)
 
 
 def obj(properties, optional=()):
@@ -43,7 +43,7 @@ MOVE = obj({
     "gap": nullable(NUMBER), "clockMs": nullable(NUMBER),
 })
 REVIEW_COMMON = {
-    "schemaVersion": {"const": ANALYSIS_VERSION},
+    "schemaVersion": {"enum": SUPPORTED_ANALYSIS_VERSIONS},
     "settings": obj({
         "depth": {"type": "integer", "minimum": 1},
         "nodes": {"type": "integer", "minimum": 1},
@@ -142,7 +142,7 @@ def validate_review(value, key, source, user):
     settings = review["settings"]
     identifier = "|".join([
         value["pgn"].strip(), str(settings["depth"]), str(settings["nodes"]),
-        str(settings["hashMb"]), settings["engine"], f"v{ANALYSIS_VERSION}",
+        str(settings["hashMb"]), settings["engine"], f"v{review['schemaVersion']}",
     ])
     if value["id"] != key or hashlib.sha256(identifier.encode()).hexdigest()[:16] != key:
         raise ValueError("Review key mismatch")
