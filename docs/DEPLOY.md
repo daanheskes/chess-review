@@ -21,6 +21,7 @@ requires a matching review before accepting a puzzle. It cannot prove that a cli
 engine. Existing database records are not retroactively validated or deleted.
 
 The API binds to `127.0.0.1:8765`; PostgreSQL binds to `127.0.0.1:5432` for local database tools.
+pgAdmin binds to `127.0.0.1:5050` for local database administration.
 The default CORS allowlist accepts local development origins and `https://chess-review.xyz`.
 `https://chess-review-cjo.pages.dev` is always rejected, even if included in a
 `CHESSREVIEW_WEB_ORIGINS` override.
@@ -35,9 +36,14 @@ root, create a local password file once, then start the database:
 
 ```powershell
 if (Test-Path .env.database) { throw 'Keep the existing .env.database; do not overwrite its password.' }
-$bytes = [byte[]]::new(32)
-[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-"CHESSREVIEW_DB_PASSWORD=$([Convert]::ToHexString($bytes))" | Set-Content -Encoding ascii .env.database
+$dbBytes = [byte[]]::new(32)
+[Security.Cryptography.RandomNumberGenerator]::Fill($dbBytes)
+$pgadminBytes = [byte[]]::new(32)
+[Security.Cryptography.RandomNumberGenerator]::Fill($pgadminBytes)
+@(
+  "CHESSREVIEW_DB_PASSWORD=$([Convert]::ToHexString($dbBytes))"
+  "CHESSREVIEW_PGADMIN_PASSWORD=$([Convert]::ToHexString($pgadminBytes))"
+) | Set-Content -Encoding ascii .env.database
 docker compose --env-file .env.database up -d --build
 docker compose --env-file .env.database ps
 ```
@@ -51,11 +57,19 @@ docker compose --env-file .env.database stop
 docker compose --env-file .env.database up -d
 ```
 
+For an existing `.env.database`, add a separate `CHESSREVIEW_PGADMIN_PASSWORD` entry before starting
+the pgAdmin service. Open `http://127.0.0.1:5050` and sign in with
+`admin@chess-review.xyz` and that password. This is only the local pgAdmin login name; no email is
+sent. The `Chessreview (Docker)` server is pre-registered;
+connect with the PostgreSQL password from `CHESSREVIEW_DB_PASSWORD` when prompted. pgAdmin is
+available only from this computer, and its server configuration is retained in a separate Docker
+volume.
+
 To inspect the database in DBeaver, create a PostgreSQL connection to `127.0.0.1`, port `5432`,
 database `chessreview`, user `chessreview`, and the `CHESSREVIEW_DB_PASSWORD` value from
 `.env.database`. Open `public` > `Tables` > `shared_records` to view the synced records.
-For an existing installation, run `docker compose --env-file .env.database up -d` to apply the port
-mapping. If port 5432 is already in use, stop the conflicting local service or choose another host port.
+For an existing installation, run `docker compose --env-file .env.database up -d` to start pgAdmin.
+If port 5432 is already in use, stop the conflicting local service or choose another host port.
 
 The database and password remain on this computer; installing Docker on a Steam Deck does not transfer
 them automatically. Do not expose PostgreSQL through a tunnel. A tunnel must forward HTTP to the sync

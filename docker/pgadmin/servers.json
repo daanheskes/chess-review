@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "Chessreview (Docker)",
+      "Group": "Chessreview",
+      "Host": "database",
+      "Port": 5432,
+      "MaintenanceDB": "chessreview",
+      "Username": "chessreview",
+      "SSLMode": "prefer"
+    }
+  }
+}

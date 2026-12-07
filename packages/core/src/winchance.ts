@@ -51,6 +51,11 @@ export function estimateRating(
   return Math.floor(est / 10 + 0.5) * 10
 }
 
+/** The playing level shown on the review's game summary. */
+export function playedLikeRating(ratingEstimate: number): number {
+  return Math.round(ratingEstimate / 50) * 50
+}
+
 /** A player's rating from a PGN header, or null when it is missing or implausible. */
 export function headerElo(value: string | undefined): number | null {
   const elo = Number(value)

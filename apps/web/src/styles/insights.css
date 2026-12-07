@@ -54,6 +54,27 @@
   font-size: 1.125rem;
 }
 
+.insights-period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin: var(--s-5) 0;
+}
+.insights-period label {
+  display: grid;
+  gap: var(--s-1);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.insights-period input,
+.insights-period select {
+  max-width: 100%;
+}
+.insight-elo {
+  font: 600 2.5rem / 1.2 var(--font-mono);
+}
+
 .tiles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

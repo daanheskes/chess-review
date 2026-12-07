@@ -1,6 +1,7 @@
 import {
   chronological,
   insights,
+  playedLikeRating,
   playersIn,
   type GameFacts,
   type Insights as Stats,
@@ -12,6 +13,7 @@ import { reviewHash } from './App'
 import { AppHeader } from './AppHeader'
 import { useAsync } from './hooks'
 import { factsFor, tacticName } from './insight-facts'
+import { inPeriod, periodBounds, type InsightPeriod } from './insight-period'
 import { INSIGHT_ROW_LIMIT, visibleInsightRows } from './insight-rows'
 import { ERRORS, META } from './labels'
 import { openingGroups, openingSlug } from './opening-lines'
@@ -45,16 +47,25 @@ export function InsightsPage() {
   const reviewedPlayers = useMemo(() => playersIn(reviews.map((s) => s.review)), [reviews])
   const reviewed = reviewedPlayers.find((p) => p.name.toLowerCase() === selected?.name.toLowerCase())
   const player = reviewed?.name ?? selected?.name ?? null
+  const [period, setPeriod] = useState<InsightPeriod>('all')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const { from: periodFrom, to: periodTo } = periodBounds(period, from, to)
+  const invalidPeriod = !!periodFrom && !!periodTo && periodFrom > periodTo
 
   const [progress, setProgress] = useState<{ key: string; done: number; total: number } | null>(null)
   const key = player && reviewed?.games ? `${player}|${reviews.length}` : null
   const facts = useAsync(key, (signal) =>
     factsFor(reviews, player!, (done, total) => setProgress({ key: key!, done, total }), signal),
   )
-  const stats = useMemo(
-    () => (facts.value && !facts.loading ? insights(facts.value) : null),
-    [facts.value, facts.loading],
+  const games = useMemo(
+    () =>
+      facts.value && !facts.loading
+        ? facts.value.filter((game) => inPeriod(game.date, { from: periodFrom, to: periodTo }))
+        : null,
+    [facts.value, facts.loading, periodFrom, periodTo],
   )
+  const stats = useMemo(() => (games?.length ? insights(games) : null), [games])
 
   useEffect(() => {
     document.title = 'Insights · chessreview'
@@ -75,6 +86,37 @@ export function InsightsPage() {
             />
           )}
         </div>
+        {!!reviewed?.games && (
+          <div className="insights-period" role="group" aria-label="Filter games by date">
+            <label>
+              Period
+              <select
+                value={period}
+                onChange={(event) => setPeriod(event.currentTarget.value as InsightPeriod)}
+              >
+                <option value="all">All time</option>
+                <option value="7">Last 7 days</option>
+                <option value="14">Last 14 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="60">Last 60 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="custom">Custom date…</option>
+              </select>
+            </label>
+            {period === 'custom' && (
+              <>
+                <label>
+                  From
+                  <input type="date" value={from} onChange={(event) => setFrom(event.currentTarget.value)} />
+                </label>
+                <label>
+                  To
+                  <input type="date" value={to} onChange={(event) => setTo(event.currentTarget.value)} />
+                </label>
+              </>
+            )}
+          </div>
+        )}
         {stored.loading ? (
           <p className="muted">Reading your reviews…</p>
         ) : !reviewed?.games ? (
@@ -91,13 +133,17 @@ export function InsightsPage() {
               Review a game
             </a>
           </div>
-        ) : !stats ? (
+        ) : invalidPeriod ? (
+          <p role="alert">The start date must be on or before the end date.</p>
+        ) : !games ? (
           <p className="muted" role="status">
             Working through your games
             {progress?.key === key ? ` (${progress.done} of ${progress.total})` : ''}…
           </p>
+        ) : !stats ? (
+          <p className="muted">No reviewed games in this period.</p>
         ) : (
-          <Report stats={stats} player={player} games={facts.value ?? []} reviews={reviews} />
+          <Report stats={stats} player={player} games={games} reviews={reviews} />
         )}
       </main>
     </>
@@ -128,6 +174,12 @@ function Report({
   const canToggleOpenings = Math.min(defaultOpenings.length, INSIGHT_ROW_LIMIT) < stats.openings.length
   const tacticRows = visibleInsightRows(stats.tactics, showAllTactics)
   const reviewsById = useMemo(() => new Map(reviews.map((stored) => [stored.id, stored] as const)), [reviews])
+  const ratings = games.map((game) => {
+    const stored = reviewsById.get(game.id)
+    if (!stored) throw new Error(`Missing review for game ${game.id}`)
+    return playedLikeRating(stored.review.ratingEstimate[game.side])
+  })
+  const rating = Math.round(sum(ratings) / ratings.length)
   const brilliantGames = useMemo(() => {
     return chronological(games)
       .flatMap((game) => {
@@ -194,6 +246,15 @@ function Report({
           <span className="tile-sub">per 100 of your moves, inaccuracies included</span>
         </div>
       </div>
+
+      <section className="card" aria-labelledby="estimated-elo">
+        <h2 id="estimated-elo">Estimated Elo</h2>
+        <p className="insight-elo nums">{rating}</p>
+        <p className="muted">
+          Average of the “Played like” estimates shown in your selected reviews. These estimates use your
+          recorded rating when available and are not a new rating.
+        </p>
+      </section>
 
       <section className="card" aria-labelledby="trend">
         <h2 id="trend">Accuracy over time</h2>

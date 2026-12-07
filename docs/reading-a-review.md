@@ -31,6 +31,14 @@ that. One game is noisy (its correlation with the players' ratings is about 0.4)
 known the estimate moves from it toward that level by a weight that grows with the number of moves. Read it as
 "played above or below their rating", not as a new rating.
 
+Insights shows the average of the selected games' "Played like" estimates, using the values rounded to 50
+as shown on each review. The average is rounded to the nearest whole Elo point. These estimates use the
+player's PGN rating when available, and should not be read as a new rating.
+
+Insights defaults to all reviewed games. Its period selector filters every statistic and the Elo estimate;
+recent periods include today, and custom start and end dates are inclusive. Games without a complete date
+are included for all time but excluded when a date bound is active.
+
 ## Phases
 
 A position is in the **opening** until move 10, and in the **endgame** once six or fewer queens, rooks,

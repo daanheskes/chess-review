@@ -19,6 +19,8 @@ Proposed in open pull requests; each entry moves here when it is merged.
 
 ### Changed
 
+- Insights averages the selected reviews' "Played like" estimates and offers recent and custom date ranges
+  for every statistic.
 - The rating estimate is calibrated on real games instead of a guessed curve, and uses the players' ratings
   from the PGN: it starts from each player's rating and moves toward the level their centipawn loss shows, by
   more in a longer game. A game full of mistakes no longer reads as 2400. Bumps `ANALYSIS_VERSION` to 7.

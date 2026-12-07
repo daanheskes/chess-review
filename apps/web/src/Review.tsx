@@ -7,6 +7,7 @@ import {
   headerElo,
   timeReport,
   moveName,
+  playedLikeRating,
   PRESETS,
   winPercent,
   type Counts,
@@ -811,7 +812,7 @@ function ReviewIntro({
   }
   const side = (s: Side) => {
     const name = review[s]
-    const est = Math.round(review.ratingEstimate[s] / 50) * 50
+    const est = playedLikeRating(review.ratingEstimate[s])
     const counts = review.counts[s]
     return (
       <section key={s} className={`intro-side ${s}`} aria-label={`${name} moves`}>

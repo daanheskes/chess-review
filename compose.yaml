@@ -31,6 +31,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${CHESSREVIEW_PGADMIN_EMAIL:-admin@chess-review.xyz}
+      PGADMIN_DEFAULT_PASSWORD: ${CHESSREVIEW_PGADMIN_PASSWORD:?Set CHESSREVIEW_PGADMIN_PASSWORD in .env.database}
+    ports:
+      - '127.0.0.1:5050:80'
+    volumes:
+      - chessreview-pgadmin:/var/lib/pgadmin
+      - ./docker/pgadmin/servers.json:/pgadmin4/servers.json:ro
 
 volumes:
   chessreview-database:
+  chessreview-pgadmin:
