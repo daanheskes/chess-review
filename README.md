@@ -17,20 +17,79 @@ Selecting a name loads its games immediately. Successful searches have shareable
 `/hikaru?platform=c` for chess.com and `/DrNykterstein?platform=l` for Lichess; opening one loads that player.
 
 <p>
-  <img src="docs/screenshots/home.png" alt="The home page: a headline, a sample win-chance trace with three blunders flagged, and a username box" width="800">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/home-dark.png">
+    <img src="docs/screenshots/home.png" alt="The home page: a headline, a sample win-chance trace with three blunders flagged, and a username box" width="800">
+  </picture>
 </p>
 <p>
-  <img src="docs/screenshots/review.png" alt="A review: the board at a mistake with the tactic explained, clocks on each player, the move list and each player's accuracy" width="800">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/review-dark.png">
+    <img src="docs/screenshots/review.png" alt="A review: the board at a mistake with the tactic explained, clocks on each player, the move list and each player's accuracy" width="800">
+  </picture>
 </p>
 <p>
-  <img src="docs/screenshots/games.png" alt="The game list, grouped by day, with result, accuracy and a small trace for each reviewed game" width="390">
-  <img src="docs/screenshots/insights.png" alt="Insights: accuracy, record and errors per 100 moves, accuracy over time, errors by phase and openings" width="390">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/games-dark.png">
+    <img src="docs/screenshots/games.png" alt="The game list, grouped by day, with result, accuracy and a small trace for each reviewed game" width="390">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/insights-dark.png">
+    <img src="docs/screenshots/insights.png" alt="Insights: accuracy, record and errors per 100 moves, accuracy over time, errors by phase and openings" width="390">
+  </picture>
 </p>
 <p>
-  <img src="docs/screenshots/review-dark.png" alt="The same review in the dark theme" width="390">
-  <img src="docs/screenshots/review-mobile.png" alt="The review on a phone" width="150">
-  <img src="docs/screenshots/settings.png" alt="The settings panel: theme, analysis depth and board colours" width="190">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/openings-dark.png">
+    <img src="docs/screenshots/openings.png" alt="Openings: suggested openings, saved repertoire and line practice progress" width="440">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/review-mobile-dark.png">
+    <img src="docs/screenshots/review-mobile.png" alt="The review on a phone" width="150">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.png">
+    <img src="docs/screenshots/settings.png" alt="The settings panel: theme, analysis depth and board colours" width="190">
+  </picture>
 </p>
+
+<details>
+<summary>Toggle dark / light theme previews</summary>
+
+#### Dark theme
+<p>
+  <img src="docs/screenshots/home-dark.png" alt="Home page (dark)" width="800">
+</p>
+<p>
+  <img src="docs/screenshots/review-dark.png" alt="Review (dark)" width="800">
+</p>
+<p>
+  <img src="docs/screenshots/games-dark.png" alt="Games (dark)" width="390">
+  <img src="docs/screenshots/insights-dark.png" alt="Insights (dark)" width="390">
+</p>
+<p>
+  <img src="docs/screenshots/openings-dark.png" alt="Openings (dark)" width="440">
+  <img src="docs/screenshots/review-mobile-dark.png" alt="Mobile review (dark)" width="150">
+  <img src="docs/screenshots/settings-dark.png" alt="Settings (dark)" width="190">
+</p>
+
+#### Light theme
+<p>
+  <img src="docs/screenshots/home.png" alt="Home page (light)" width="800">
+</p>
+<p>
+  <img src="docs/screenshots/review.png" alt="Review (light)" width="800">
+</p>
+<p>
+  <img src="docs/screenshots/games.png" alt="Games (light)" width="390">
+  <img src="docs/screenshots/insights.png" alt="Insights (light)" width="390">
+</p>
+<p>
+  <img src="docs/screenshots/openings.png" alt="Openings (light)" width="440">
+  <img src="docs/screenshots/review-mobile.png" alt="Mobile review (light)" width="150">
+  <img src="docs/screenshots/settings.png" alt="Settings (light)" width="190">
+</p>
+</details>
 
 Regenerate these with `pnpm build && pnpm screenshots`; they are real output of the app, not mock-ups.
 

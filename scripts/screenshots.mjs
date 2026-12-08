@@ -64,8 +64,8 @@ const browser = await chromium.launch({ args: ['--no-proxy-server'] })
 const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage()
 await page.addInitScript((p) => localStorage.setItem('chessreview.prefs', JSON.stringify(p)), {
   theme: 'light',
-  board: 'sage',
-  preset: 'quick',
+  board: 'brown',
+  preset: 'standard',
 })
 await page.route('https://api.chess.com/**', (route) => {
   const headers = { 'access-control-allow-origin': '*' }
@@ -78,10 +78,18 @@ await page.route('https://api.chess.com/**', (route) => {
 })
 const shot = (name) => page.screenshot({ path: `${out}/${name}.png` })
 const theme = (t) => page.evaluate((v) => (document.documentElement.dataset.theme = v), t)
+const shotBoth = async (name) => {
+  await shot(name)
+  await theme('dark')
+  await page.waitForTimeout(250)
+  await shot(`${name}-dark`)
+  await theme('light')
+  await page.waitForTimeout(200)
+}
 
 await page.goto('http://127.0.0.1:4173/')
 await page.waitForTimeout(500)
-await shot('home')
+await shotBoth('home')
 
 await page.getByLabel(/username/i).fill('hikaru')
 await page.getByRole('button', { name: /load games/i }).click()
@@ -92,41 +100,42 @@ for (let i = 0; i < 4; i++) {
   if (i === 0) {
     await page.getByRole('button', { name: 'Next mistake' }).click()
     await page.waitForTimeout(400)
-    await shot('review')
+    await shotBoth('review')
     await page.getByRole('tab', { name: 'Report' }).click()
     await page.waitForTimeout(300)
-    await shot('report')
+    await shotBoth('report')
   }
   await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Games' }).click()
   await page.locator('.gamerow').first().waitFor()
 }
 await page.mouse.move(0, 0)
-await shot('games')
+await shotBoth('games')
 
 await page.getByRole('button', { name: 'Settings' }).click()
 await page.waitForTimeout(250)
-await shot('settings')
+await shotBoth('settings')
 await page.keyboard.press('Escape')
 
 await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Insights' }).click()
 await page.getByText('Accuracy over time').waitFor()
 await page.mouse.move(0, 0)
 await page.waitForTimeout(600)
-await shot('insights')
+await shotBoth('insights')
 
-// the same review in the dark theme, and on a phone
+await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Openings' }).click()
+await page.waitForTimeout(400)
+await page.mouse.move(0, 0)
+await shotBoth('openings')
+
+// mobile review in light and dark theme
 await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Games' }).click()
 await page.locator('.gamerow').first().click()
 await page.locator('.review').waitFor()
 await page.getByRole('button', { name: 'Next mistake' }).click()
-await theme('dark')
-await page.waitForTimeout(300)
-await shot('review-dark')
-await theme('light')
 await page.setViewportSize({ width: 390, height: 844 })
 await page.waitForTimeout(300)
 await page.evaluate(() => window.scrollTo(0, 0))
-await shot('review-mobile')
+await shotBoth('review-mobile')
 
 await browser.close()
 server.close()
