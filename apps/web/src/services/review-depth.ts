@@ -14,6 +14,16 @@ export function presetFor(settings: Pick<ReviewSettings, 'depth' | 'nodes'>): Pr
   )
 }
 
+export function shouldRefreshBestLine(
+  active: boolean,
+  exploring: boolean,
+  showBestAlternative: boolean,
+  moveHasAlternative: boolean,
+  savedLineLength: number,
+): boolean {
+  return active && showBestAlternative && !exploring && moveHasAlternative && savedLineLength < 2
+}
+
 type ReviewDepthCandidate = Pick<StoredReviewMetadata, 'id' | 'pgn' | 'review' | 'summary'>
 
 export function bestReviews<T extends ReviewDepthCandidate>(reviews: readonly T[]): Map<string, T> {

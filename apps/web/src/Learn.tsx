@@ -11,7 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './AppHeader'
 import { EvalBar } from './EvalBar'
-import { explore, fenOf, play, targets } from './explore'
+import { explore, fenOf, lineMoves, liveEngineArrows, play, sortEngineLines, targets } from './explore'
 import { useAsync, useLiveEval } from './hooks'
 import { evalText } from './labels'
 import { LegalMoveMarker, SQUARE_MARK_COLOR } from './LegalMoveMarker'
@@ -56,6 +56,8 @@ import {
   openingMoveLoss,
   openingTrainingPgn,
   requiredOpeningMoves,
+  shouldEvaluateOpeningPosition,
+  shouldShowOpeningEngineLines,
   type OpeningTrainingLevel,
 } from './opening-training'
 import {
@@ -139,7 +141,7 @@ function sameOpening(first: Saved, second: Saved): boolean {
 }
 
 function openingUrl(name: string, side: Side, line?: OpeningLine): string {
-  return `#/openings/${openingSlug(name)}${line ? `/${openingLineSlug(line)}` : ''}?side=${side}`
+  return `/openings/${openingSlug(name)}${line ? `/${openingLineSlug(line)}` : ''}?side=${side}`
 }
 
 function catalogOpeningSide(name: string): Side {
@@ -150,7 +152,7 @@ function catalogOpeningSide(name: string): Side {
 }
 
 function practiceUrl(side: Side): string {
-  return `#/openings/practice?side=${side}`
+  return `/openings/practice?side=${side}`
 }
 
 const PRACTICE_LINE: OpeningLine = {
@@ -298,7 +300,7 @@ function readLevels(): { entries: LevelProgress[]; error: string | null } {
   }
 }
 
-export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: string) => void }) {
+export function LearnPage({ route, navigate }: { route: string; navigate: (path: string) => void }) {
   const [repertoire, setRepertoire] = useState(readRepertoire)
   const [repertoireOpen, setRepertoireOpen] = useState(false)
   const [pendingRemoval, setPendingRemoval] = useState<(Saved & { name: string }) | null>(null)
@@ -311,8 +313,8 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
   const [openingSearch, setOpeningSearch] = useState('')
   const [openingDisplayMode, setOpeningDisplayMode] = useState<OpeningDisplayMode>('card')
   const hasFilters = sideFilter !== 'all' || level !== 'Any level' || style !== 'Any style'
-  const [path = '', query = ''] = hash.split('?')
-  const segments = path.split('/').slice(2)
+  const segments = route.split('/').slice(2)
+  const query = location.search.slice(1)
   const practiceWithoutOpening = segments[0] === 'practice' && segments.length === 1
   const allOpenings = segments[0] === 'all-openings' && segments.length === 1
   const group =
@@ -495,7 +497,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
       <main className="page learn">
         {(group && !invalidRoute) || allOpenings ? (
           <nav className="learn-breadcrumbs" aria-label="Breadcrumb">
-            <a href="#/openings">Openings</a>
+            <a href="/openings">Openings</a>
             <span aria-hidden="true">/</span>
             {allOpenings ? (
               <span aria-current="page">All openings</span>
@@ -684,7 +686,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
           </section>
         ) : invalidRoute ? (
           <p role="alert">
-            This opening or line could not be found. <a href="#/openings">Back to openings</a>
+            This opening or line could not be found. <a href="/openings">Back to openings</a>
           </p>
         ) : group && !selected ? (
           <section aria-label="Opening variations">
@@ -992,7 +994,7 @@ export function LearnPage({ hash, navigate }: { hash: string; navigate: (hash: s
                   : `Openings for ${sideFilter === 'w' ? 'White' : 'Black'}`}
               </h2>
               <div className="learn-list-actions">
-                <a className="secondary" href="#/openings/all-openings">
+                <a className="secondary" href="/openings/all-openings">
                   Browse all openings
                 </a>
                 <button type="button" className="cta" onClick={() => navigate(practiceUrl('w'))}>
@@ -1267,6 +1269,43 @@ function RemoveOpeningDialog({
   )
 }
 
+function ForgetLichessSessionDialog({
+  onClose,
+  onConfirm,
+}: {
+  onClose: () => void
+  onConfirm: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const dialog = ref.current!
+    if (!dialog.open) dialog.showModal()
+  }, [])
+
+  return (
+    <dialog ref={ref} className="engine-dialog" aria-labelledby="forget-lichess-title" onClose={onClose}>
+      <h2 id="forget-lichess-title">Forget the Lichess session on this tab?</h2>
+      <p className="muted">chessreview will remove the Lichess access for this tab. You can connect again later.</p>
+      <div className="dialog-actions learn-remove-actions">
+        <button type="button" className="secondary" autoFocus onClick={() => ref.current?.close()}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="primary"
+          onClick={() => {
+            onConfirm()
+            ref.current?.close()
+          }}
+        >
+          Forget session
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
 function RepertoireStar({
   name,
   side,
@@ -1418,6 +1457,7 @@ function OpeningBoard({
       }
     }
   })
+  const [forgetLichessSession, setForgetLichessSession] = useState(false)
   const [lichessError, setLichessError] = useState('')
   const [engineError, setEngineError] = useState('')
   const [evaluating, setEvaluating] = useState(false)
@@ -1491,13 +1531,16 @@ function OpeningBoard({
   const showBoardEvaluation = (phase === 'result' && !review) || (freeMode && showEvaluationBar)
   const evaluationEnabled =
     (phase === 'result' && !review) ||
-    (freeMode && phase !== 'result' && (showEvaluationBar || (showBestMove && !variationMove)))
+    (freeMode && phase !== 'result' && shouldEvaluateOpeningPosition(showEvaluationBar, showBestMove))
   const evaluation = useLiveEval(evaluationEnabled && !evaluationPaused ? fen : null)
+  const liveEvaluation = evaluation.live ?? evaluation.last
+  const currentLiveEvaluation = evaluation.live
   const sideToMove = fen.split(' ')[1] === 'b' ? 'b' : 'w'
   const finished = !freeMode && level < 4 && ply >= allMoves.length
   const usesExplorer = freeMode || level >= 4
   const canPractice = freeMode || level > 0
   const opponentTurn = phase === 'playing' && canPractice && !finished && sideToMove !== side
+  const playerTurn = sideToMove === side
   const canPlay =
     (phase === 'playing' || phase === 'ready') &&
     canPractice &&
@@ -1523,22 +1566,39 @@ function OpeningBoard({
   const hint =
     canPlay && (hintRevealed || (!freeMode && level < 3)) ? (game.moves[ply]?.uci ?? engineHint) : undefined
   const bestMove =
-    freeMode && showBestMove && !evaluationPaused && phase !== 'result'
-      ? (variationMove ?? evaluation.live?.line[0])
+    freeMode && showBestMove && playerTurn && !evaluationPaused && phase !== 'result'
+      ? (variationMove ?? currentLiveEvaluation?.line[0])
       : undefined
+  const engineLines =
+    shouldShowOpeningEngineLines(showBoardEvaluation) && liveEvaluation
+      ? sortEngineLines(
+          liveEvaluation.lines ?? [{ eval: liveEvaluation.eval, pv: liveEvaluation.line }],
+          sideToMove,
+        ).slice(0, 2)
+      : []
+  const showSecondEngineLine =
+    engineLines.length > 1 &&
+    !(
+      engineLines[0]?.eval.mate !== null &&
+      engineLines[0]?.eval.mate !== undefined &&
+      engineLines[1]?.eval.mate === null
+    )
+  const displayedEngineLines = showSecondEngineLine ? engineLines : engineLines.slice(0, 1)
   const arrows = [
     ...(hint && (level === 1 || hintRevealed) && !(variationMove && bestMove === hint)
       ? [{ startSquare: hint.slice(0, 2), endSquare: hint.slice(2, 4), color: '#2E8B62' }]
       : []),
-    ...(bestMove && (bestMove !== hint || variationMove)
+    ...(variationMove && bestMove && (bestMove !== hint || variationMove)
       ? [
           {
             startSquare: bestMove.slice(0, 2),
             endSquare: bestMove.slice(2, 4),
-            color: variationMove ? '#4C7FD6' : '#2E8B62',
+            color: '#4C7FD6',
           },
         ]
-      : []),
+      : showBestMove && playerTurn
+        ? liveEngineArrows(currentLiveEvaluation, sideToMove, '#2E8B62', side)
+        : []),
   ]
 
   const finishPractice = useCallback(
@@ -2127,9 +2187,7 @@ function OpeningBoard({
                 type="checkbox"
                 role="switch"
                 checked={showEvaluationBar}
-                onChange={(event) =>
-                  updateFreeSettings({ showEvaluationBar: event.currentTarget.checked })
-                }
+                onChange={(event) => updateFreeSettings({ showEvaluationBar: event.currentTarget.checked })}
               />
               <span>Show evaluation bar during practice</span>
             </label>
@@ -2258,21 +2316,39 @@ function OpeningBoard({
       ) : (
         <div className="stage train-stage">
           <section className="boardcol" aria-label="Opening board">
+            {showBoardEvaluation && (
+              <div className="engine-lines" aria-label="Engine lines">
+                {displayedEngineLines.map((line, index) =>
+                  line.pv.length > 0 ? (
+                    <div className="engine-line" key={index}>
+                      <span className={`engine-line-score ${line.eval.cp >= 0 ? 'white' : 'black'}`}>
+                        {evalText(line.eval)}
+                      </span>
+                      <span className="engine-line-pv">
+                        {lineMoves(fen, line.pv.slice(0, 8))
+                          .map((move) => move.text)
+                          .join(' ')}
+                      </span>
+                    </div>
+                  ) : null,
+                )}
+              </div>
+            )}
             <div className={showBoardEvaluation ? 'board-row' : undefined}>
               {showBoardEvaluation && (
                 <EvalBar
                   win={
-                    !evaluationPaused && evaluation.live && !evaluation.error
-                      ? winPercent(evaluation.live.eval.cp)
+                    !evaluationPaused && liveEvaluation && !evaluation.error
+                      ? winPercent(liveEvaluation.eval.cp)
                       : 50
                   }
                   evalLabel={
-                    evaluationPaused || evaluation.thinking
-                      ? '…'
-                      : evaluation.error
-                        ? 'unavailable'
-                        : evaluation.live
-                          ? evalText(evaluation.live.eval)
+                    evaluation.error
+                      ? 'unavailable'
+                      : evaluationPaused || (evaluation.thinking && !liveEvaluation)
+                        ? '…'
+                        : liveEvaluation
+                          ? evalText(liveEvaluation.eval)
                           : '…'
                   }
                   orientation={side === 'w' ? 'white' : 'black'}
@@ -2614,10 +2690,7 @@ function OpeningBoard({
             type="button"
             className="secondary"
             disabled={phase === 'playing'}
-            onClick={() => {
-              clearLichessToken()
-              setAuth({ token: null, error: '' })
-            }}
+            onClick={() => setForgetLichessSession(true)}
           >
             Forget Lichess session on this tab
           </button>
@@ -2625,6 +2698,15 @@ function OpeningBoard({
             Revoke access on Lichess
           </a>
         </div>
+      )}
+      {forgetLichessSession && (
+        <ForgetLichessSessionDialog
+          onClose={() => setForgetLichessSession(false)}
+          onConfirm={() => {
+            clearLichessToken()
+            setAuth({ token: null, error: '' })
+          }}
+        />
       )}
     </>
   )

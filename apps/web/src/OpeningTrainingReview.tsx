@@ -9,7 +9,17 @@ import {
 } from '@chessreview/core'
 import { useEffect, useMemo, useState } from 'react'
 import { EvalBar } from './EvalBar'
-import { explore, fenOf, play, stepTo, targets, type Exploration } from './explore'
+import {
+  explore,
+  fenOf,
+  lineMoves,
+  liveEngineArrows,
+  play,
+  sortEngineLines,
+  stepTo,
+  targets,
+  type Exploration,
+} from './explore'
 import { ExplorePanel } from './ExplorePanel'
 import { useAsync, useLiveEval } from './hooks'
 import { IconButton } from './icons'
@@ -376,12 +386,14 @@ export function OpeningTrainingReview({
   const fen = exploring ? fenOf(exploring) : step.fen
   const positionCheck = checkStatus(fen)
   const turn = fen.split(' ')[1]
-  const { live, thinking, error } = useLiveEval(fen)
+  const { live, last: previousEval, thinking, error } = useLiveEval(fen)
+  const liveEval = live ?? previousEval
   const squares = BOARDS[board]
-  const best = showBest && !error ? live?.line[0] : undefined
-  const arrows = best
-    ? [{ startSquare: best.slice(0, 2), endSquare: best.slice(2, 4), color: '#2E8B62' }]
-    : []
+  const engineLines = sortEngineLines(
+    liveEval?.lines ?? (liveEval ? [{ eval: liveEval.eval, pv: liveEval.line }] : []),
+    turn === 'b' ? 'b' : 'w',
+  )
+  const arrows = showBest && !error ? liveEngineArrows(live, turn === 'b' ? 'b' : 'w', '#2E8B62', side) : []
   const last = exploring ? exploring.moves[exploring.at - 1] : step.uci
   const dots = picked ? targets(fen, picked) : []
   const at = exploring ? exploring.at : index
@@ -431,10 +443,26 @@ export function OpeningTrainingReview({
   return (
     <div className="stage train-stage">
       <section className="boardcol" aria-label="Opening board">
+        <div className="engine-lines" aria-label="Engine lines">
+          {engineLines.slice(0, 2).map((line) => (
+            <div className="engine-line" key={line.pv.join(' ')}>
+              <span className={`engine-line-score ${line.eval.cp >= 0 ? 'white' : 'black'}`}>
+                {evalText(line.eval)}
+              </span>
+              <span className="engine-line-pv">
+                {lineMoves(fen, line.pv.slice(0, 8))
+                  .map((move) => move.text)
+                  .join(' ')}
+              </span>
+            </div>
+          ))}
+        </div>
         <div className="board-row">
           <EvalBar
-            win={live && !error ? winPercent(live.eval.cp) : 50}
-            evalLabel={thinking ? '…' : error ? 'unavailable' : live ? evalText(live.eval) : '…'}
+            win={liveEval && !error ? winPercent(liveEval.eval.cp) : 50}
+            evalLabel={
+              error ? 'unavailable' : thinking && !liveEval ? '…' : liveEval ? evalText(liveEval.eval) : '…'
+            }
             orientation={flipped ? 'black' : 'white'}
           />
           <div

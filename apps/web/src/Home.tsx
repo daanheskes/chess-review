@@ -354,8 +354,6 @@ export function Home() {
       if (`${location.pathname}${location.search}` !== url) {
         if (query!.refresh === undefined) history.replaceState(null, '', url)
         else history.pushState(null, '', url)
-      } else if (location.hash === '#/') {
-        history.replaceState(null, '', url)
       }
     }
     return result

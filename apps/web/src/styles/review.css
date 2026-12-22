@@ -68,6 +68,40 @@
   grid-template-columns: 26px minmax(0, 1fr);
   gap: var(--s-2);
 }
+.engine-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--s-2) 0 8px 34px;
+  font: 600 12px/1.35 var(--font-mono);
+}
+.engine-line {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  min-height: 26px;
+  gap: var(--s-2);
+}
+.engine-line-score {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  text-align: center;
+}
+.engine-line-score.white {
+  background: #f4f7f2;
+  color: #111612;
+}
+.engine-line-score.black {
+  background: #2b362f;
+  color: #e9f0eb;
+}
+.engine-line-pv {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .board {
   position: relative;
   aspect-ratio: 1;

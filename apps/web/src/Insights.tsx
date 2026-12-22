@@ -36,7 +36,7 @@ const TIME_NAMES: Record<string, string> = {
   daily: 'Daily',
   unknown: 'Unknown',
 }
-const openingUrls = new Map(openingGroups.map(({ name }) => [name, `#/openings/${openingSlug(name)}`]))
+const openingUrls = new Map(openingGroups.map(({ name }) => [name, `/openings/${openingSlug(name)}`]))
 const pct = (v: number | null) => (v === null ? '–' : `${v.toFixed(0)}%`)
 
 /** Statistics across every game reviewed on this device, for one player. Nothing leaves the device. */
@@ -129,7 +129,7 @@ export function InsightsPage() {
               mistakes happen, which tactics catch you out, and how your openings and time controls go. It is
               worked out in your browser from your reviews; nothing is sent anywhere.
             </p>
-            <a className="primary" href="#/">
+            <a className="primary" href="/">
               Review a game
             </a>
           </div>
@@ -274,7 +274,7 @@ function Report({
                 <tr key={t.id}>
                   <td>{t.date ?? '–'}</td>
                   <td>
-                    <a href={`#/review/${t.id}`}>{t.opponent}</a>
+                    <a href={`/review/${t.id}`}>{t.opponent}</a>
                   </td>
                   <td>{t.accuracy.toFixed(1)}%</td>
                 </tr>
@@ -376,7 +376,7 @@ function Report({
                       <td className="practise">
                         {t.perspective !== 'played' && (
                           <a
-                            href={`#/train?tab=mistakes&tactic=${encodeURIComponent(t.kind)}&p=${t.perspective}${player ? `&u=${encodeURIComponent(player)}` : ''}`}
+                            href={`/train?tab=mistakes&tactic=${encodeURIComponent(t.kind)}&p=${t.perspective}${player ? `&u=${encodeURIComponent(player)}` : ''}`}
                           >
                             Practice<span className="sr-only"> {tacticName(t.kind, t.perspective)}</span>
                           </a>
@@ -821,7 +821,10 @@ function AccuracyChart({ trend }: { trend: Stats['trend'] }) {
       onMouseLeave={() => setHover(null)}
       onClick={(e) => {
         const t = trend[nearest(e.clientX)]
-        if (t) location.hash = `#/review/${t.id}`
+        if (t) {
+          history.pushState(null, '', `/review/${t.id}`)
+          dispatchEvent(new PopStateEvent('popstate'))
+        }
       }}
     >
       <svg

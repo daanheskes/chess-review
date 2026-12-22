@@ -7,9 +7,21 @@ import {
   openingMoveLoss,
   openingTrainingPgn,
   requiredOpeningMoves,
+  shouldEvaluateOpeningPosition,
+  shouldShowOpeningEngineLines,
 } from '../src/opening-training'
 
 describe('opening training progression', () => {
+  it('keeps evaluation enabled for the bar even when a variation move is known', () => {
+    expect(shouldEvaluateOpeningPosition(true, false)).toBe(true)
+    expect(shouldEvaluateOpeningPosition(false, true)).toBe(true)
+  })
+
+  it('keeps engine lines visible while a position is being re-evaluated', () => {
+    expect(shouldShowOpeningEngineLines(true)).toBe(true)
+    expect(shouldShowOpeningEngineLines(false)).toBe(false)
+  })
+
   it('distinguishes good moves from inaccuracies and mistakes', () => {
     expect(openingMoveDecision(5, false)).toBe('accept')
     expect(openingMoveDecision(6, false)).toBe('inaccuracy')

@@ -22,17 +22,17 @@ const InsightsPage = lazy(() => import('./Insights').then((m) => ({ default: m.I
 const TrainPage = lazy(() => import('./Train').then((m) => ({ default: m.TrainPage })))
 const LearnPage = lazy(() => import('./Learn').then((m) => ({ default: m.LearnPage })))
 
-// Routes live in the hash so a reload keeps you on the same review:
-//   #/                      game list
-//   #/review/<id>?u=<name>&ply=<ply>  one review (u = whose games you were browsing)
+// Routes use normal URLs so navigation and reloads stay shareable:
+//   /                       game list
+//   /review/<id>?u=<name>&ply=<ply>  one review (u = whose games you were browsing)
 //   Shared game links add platform, depth and game; chess.com links also need month.
-//   #/insights              statistics across every stored review
-//   #/train[?tab=mistakes&tactic=<kind>&p=<side>&u=<name>]  puzzles or recent mistake positions
-//   #/openings[/<opening>[/<line>]]  study and practice opening lines
-function parse(hash: string) {
-  const m = hash.match(/^#\/review\/([a-f0-9]+)(?:\?(.*))?$/)
+//   /insights               statistics across every stored review
+//   /train[?tab=mistakes&tactic=<kind>&p=<side>&u=<name>]  puzzles or recent mistake positions
+//   /openings[/<opening>[/<line>]]  study and practice opening lines
+function parse(pathname: string, search: string) {
+  const m = pathname.match(/^\/review\/([a-f0-9]+)$/)
   if (!m?.[1]) return null
-  const q = new URLSearchParams(m[2] ?? '')
+  const q = new URLSearchParams(search)
   const platform = q.get('platform')
   const depth = q.get('depth')
   const game = q.get('game')
@@ -55,14 +55,14 @@ function parse(hash: string) {
   return { id: m[1], me: q.get('u'), share, initialPly }
 }
 
-/** What a `#/train?tactic=<kind>&p=<side>&u=<name>` link asks for: one tactic (null for all puzzles), which side of it, and whose. */
-function trainFocus(hash: string): {
+/** What a `/train?tactic=<kind>&p=<side>&u=<name>` link asks for: one tactic (null for all puzzles), which side of it, and whose. */
+function trainFocus(search: string): {
   tab: 'puzzles' | 'mistakes'
   tactic: string | null
   perspective: PuzzlePerspective | null
   player: string | null
 } {
-  const q = new URLSearchParams(hash.split('?')[1] ?? '')
+  const q = new URLSearchParams(search)
   const side = q.get('p')
   return {
     tab: q.get('tab') === 'mistakes' ? 'mistakes' : 'puzzles',
@@ -73,24 +73,55 @@ function trainFocus(hash: string): {
 }
 
 export function App({ lichessLoginError = null }: { lichessLoginError?: string | null }) {
-  const [hash, setHash] = useState(location.hash)
   const [historyVersion, setHistoryVersion] = useState(0)
   useEffect(() => {
-    const on = () => setHash(location.hash)
     const onPop = () => {
-      setHash(location.hash)
       setHistoryVersion((version) => version + 1)
     }
-    addEventListener('hashchange', on)
+    const onClick = (event: MouseEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return
+      const anchor = event.target instanceof Element ? event.target.closest('a') : null
+      if (!anchor || anchor.target || anchor.hasAttribute('download')) return
+      const href = anchor.getAttribute('href')
+      if (!href || href.startsWith('http://') || href.startsWith('https://') || href.startsWith('//'))
+        return
+      const url = new URL(href, location.href)
+      if (url.origin !== location.origin || url.hash) return
+      event.preventDefault()
+      if (`${url.pathname}${url.search}` !== `${location.pathname}${location.search}`) {
+        history.pushState(null, '', `${url.pathname}${url.search}`)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }
+    }
     addEventListener('popstate', onPop)
+    addEventListener('click', onClick)
     return () => {
-      removeEventListener('hashchange', on)
       removeEventListener('popstate', onPop)
+      removeEventListener('click', onClick)
     }
   }, [])
 
   const updateReady = useUpdateReady()
-  const route = parse(hash)
+  if (location.hash.startsWith('#/')) {
+    const legacy = location.hash.slice(1)
+    const target =
+      legacy === '/'
+        ? location.pathname !== '/' && /^\/[^/]+$/.test(location.pathname)
+          ? `${location.pathname}${location.search}`
+          : '/'
+        : legacy
+    history.replaceState(null, '', target)
+  }
+  const pathname = location.pathname
+  const route = parse(pathname, location.search)
   return (
     <>
       {lichessLoginError && (
@@ -106,23 +137,21 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
           </button>
         </p>
       )}
-      {hash === '#/insights' ? (
+      {pathname === '/insights' ? (
         <Suspense fallback={null}>
           <InsightsPage />
         </Suspense>
-      ) : hash === '#/train' || hash.startsWith('#/train?') ? (
+      ) : pathname === '/train' ? (
         <Suspense fallback={null}>
-          <TrainPage {...trainFocus(hash)} />
+          <TrainPage {...trainFocus(location.search)} />
         </Suspense>
-      ) : hash === '#/openings' ||
-        hash.startsWith('#/openings/') ||
-        (!hash && location.pathname.endsWith('/openings')) ? (
+      ) : pathname === '/openings' || pathname.startsWith('/openings/') ? (
         <Suspense fallback={null}>
           <LearnPage
-            hash={hash}
+            route={pathname}
             navigate={(next) => {
-              location.hash = next
-              setHash(location.hash)
+              history.pushState(null, '', next)
+              dispatchEvent(new PopStateEvent('popstate'))
             }}
           />
         </Suspense>
@@ -145,9 +174,10 @@ export function reviewHash(id: string, me: string | null, share: ReviewShare | n
     if (share.month) q.set('month', share.month)
   }
   if (Number.isSafeInteger(initialPly) && initialPly > 0) q.set('ply', String(initialPly))
-  return `#/review/${id}${q.size ? `?${q}` : ''}`
+  return `/review/${id}${q.size ? `?${q}` : ''}`
 }
 
 export function openReview(id: string, me: string | null, share: ReviewShare | null = null, initialPly = 0) {
-  location.hash = reviewHash(id, me, share, initialPly)
+  history.pushState(null, '', reviewHash(id, me, share, initialPly))
+  dispatchEvent(new PopStateEvent('popstate'))
 }

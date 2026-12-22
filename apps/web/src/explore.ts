@@ -1,4 +1,71 @@
-import { legalUci, replay } from '@chessreview/core'
+import { legalUci, replay, type Eval } from '@chessreview/core'
+
+/** Relative visual strength of a candidate move compared with the best move. */
+export function arrowOpacity(best: Eval, candidate: Eval, side: 'w' | 'b'): number {
+  const sign = side === 'w' ? 1 : -1
+  const bestScore = sign * best.cp
+  const candidateScore = sign * candidate.cp
+  if (Number((bestScore / 100).toFixed(1)) === Number((candidateScore / 100).toFixed(1))) return 1
+  if ((bestScore < 0 && candidateScore > 0) || (bestScore > 0 && candidateScore < 0)) return -1
+  const worstScore = bestScore - 200
+  if (candidateScore <= worstScore) return 0
+  return Math.max(0, Math.min(1, (candidateScore - worstScore) / (bestScore - worstScore)))
+}
+
+export function sortEngineLines(lines: Array<{ eval: Eval; pv: string[] }>, side: 'w' | 'b') {
+  const compare = (a: Eval, b: Eval) => {
+    const aMate = a.mate === null ? null : side === 'w' ? a.mate : -a.mate
+    const bMate = b.mate === null ? null : side === 'w' ? b.mate : -b.mate
+
+    if (aMate !== null && bMate !== null) {
+      if (aMate > 0 && bMate > 0) return aMate - bMate
+      if (aMate < 0 && bMate < 0) return Math.abs(bMate) - Math.abs(aMate)
+      return bMate - aMate
+    }
+    if (aMate !== null) {
+      if (aMate > 0) return -1
+      if (aMate < 0) return 1
+    }
+    if (bMate !== null) {
+      if (bMate > 0) return 1
+      if (bMate < 0) return -1
+    }
+
+    const aScore = side === 'w' ? a.cp : -a.cp
+    const bScore = side === 'w' ? b.cp : -b.cp
+    return bScore - aScore
+  }
+  return [...lines].sort((a, b) => compare(a.eval, b.eval))
+}
+
+export function engineArrows(lines: Array<{ eval: Eval; pv: string[] }>, side: 'w' | 'b', color = '#2E8B62') {
+  const sortedLines = sortEngineLines(lines, side)
+  const move = sortedLines[0]?.pv[0]
+  if (!move) return []
+  return [
+    {
+      startSquare: move.slice(0, 2),
+      endSquare: move.slice(2, 4),
+      color,
+    },
+  ]
+}
+
+export function liveEngineArrows(
+  liveEval:
+    | {
+        eval: Eval
+        line: string[]
+        lines?: Array<{ eval: Eval; pv: string[] }>
+      }
+    | undefined,
+  side: 'w' | 'b',
+  color = '#2E8B62',
+  playerSide?: 'w' | 'b',
+) {
+  if (!liveEval || (playerSide !== undefined && side !== playerSide)) return []
+  return engineArrows(liveEval.lines ?? [{ eval: liveEval.eval, pv: liveEval.line }], side, color)
+}
 
 /**
  * Moves the user is trying out from a position of the game. Lives only in the page: it is never

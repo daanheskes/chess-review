@@ -14,7 +14,17 @@ import {
 } from '@chessreview/core'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppHeader } from './AppHeader'
-import { explore, fenOf, lineMoves, play, stepTo, targets, type Exploration } from './explore'
+import {
+  engineArrows,
+  explore,
+  fenOf,
+  lineMoves,
+  play,
+  sortEngineLines,
+  stepTo,
+  targets,
+  type Exploration,
+} from './explore'
 import { useAsync, useLiveEval } from './hooks'
 import { IconButton } from './icons'
 import { evalText } from './labels'
@@ -44,7 +54,7 @@ const DAILY_GOAL = 10
 const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0)
 
 function navigateTrainView(view: 'puzzles' | 'mistakes') {
-  const params = new URLSearchParams(location.hash.split('?')[1] ?? '')
+  const params = new URLSearchParams(location.search)
   if (view === 'mistakes') params.set('tab', 'mistakes')
   else {
     params.delete('tab')
@@ -52,7 +62,8 @@ function navigateTrainView(view: 'puzzles' | 'mistakes') {
     params.delete('p')
   }
   const query = params.toString()
-  location.hash = `#/train${query ? `?${query}` : ''}`
+  history.pushState(null, '', `/train${query ? `?${query}` : ''}`)
+  dispatchEvent(new PopStateEvent('popstate'))
 }
 
 /** Puzzles from the player's own games; answered puzzles are kept in Completed. */
@@ -135,7 +146,7 @@ export function TrainPage({
             <div className="empty">
               <p>Puzzles come from your own games, so there is nothing to practice yet.</p>
               <p>
-                <a href="#/">Review some of your games</a> first.
+                <a href="/">Review some of your games</a> first.
               </p>
             </div>
           ) : (
@@ -211,7 +222,7 @@ function MistakesPanel({
         <div className="empty">
           <p>Mistakes come from your own games, so there is nothing to review yet.</p>
           <p>
-            <a href="#/">Review some of your games</a> first.
+            <a href="/">Review some of your games</a> first.
           </p>
         </div>
       ) : positions.length === 0 ? (
@@ -436,7 +447,7 @@ function Session({
               Focus: <strong>{focusName}</strong>
               {newFocused && ` · ${count} puzzle${count === 1 ? '' : 's'}`}
             </span>
-            <a href="#/train">Show all puzzles</a>
+            <a href="/train">Show all puzzles</a>
           </p>
         )}
         {day && day.target > 0 && <DayStrip done={day.done} target={day.target} />}
@@ -456,14 +467,14 @@ function Session({
               <div className="empty">
                 <p>No puzzles for “{focusName}” yet.</p>
                 <p className="muted">
-                  Not every mistake becomes a puzzle. <a href="#/train">Show all puzzles</a>.
+                  Not every mistake becomes a puzzle. <a href="/train">Show all puzzles</a>.
                 </p>
                 {unsided > 0 && (
                   <p className="muted">
                     {unsided} puzzle{unsided === 1 ? '' : 's'} of {tacticTopic(tactic ?? '').toLowerCase()}{' '}
                     could not be sorted into allowed or missed.{' '}
                     <a
-                      href={`#/train?tactic=${encodeURIComponent(tactic ?? '')}&u=${encodeURIComponent(player)}`}
+                      href={`/train?tactic=${encodeURIComponent(tactic ?? '')}&u=${encodeURIComponent(player)}`}
                     >
                       Practice them all
                     </a>
@@ -934,7 +945,7 @@ function PuzzleCard({
   const { live, last, thinking, error } = useLiveEval(status === 'solved' || continuation ? fen : null)
   const liveEval = live ?? last
   const evalWin = liveEval ? winPercent(liveEval.eval.cp) : whiteWin
-  const evalLabel = thinking || !liveEval ? '…' : evalText(liveEval.eval)
+  const evalLabel = thinking && !liveEval ? '…' : liveEval ? evalText(liveEval.eval) : '…'
   const evalError =
     error == null
       ? null
@@ -945,12 +956,16 @@ function PuzzleCard({
           : 'Unknown engine error'
   const bestMove = continuation && showBest ? live?.line[0] : undefined
   const nextMove = nextExplorationMove ?? nextLineMove
+  const engineLines = sortEngineLines(
+    liveEval?.lines ?? (liveEval ? [{ eval: liveEval.eval, pv: liveEval.line }] : []),
+    fen.split(' ')[1] === 'b' ? 'b' : 'w',
+  )
   const arrows = [
     ...(nextMove
       ? [{ startSquare: nextMove.slice(0, 2), endSquare: nextMove.slice(2, 4), color: ARROW }]
       : []),
-    ...(bestMove && bestMove !== nextExplorationMove
-      ? [{ startSquare: bestMove.slice(0, 2), endSquare: bestMove.slice(2, 4), color: BEST_ARROW }]
+    ...(continuation && showBest && bestMove !== nextExplorationMove
+      ? engineArrows(engineLines, fen.split(' ')[1] === 'b' ? 'b' : 'w', BEST_ARROW)
       : []),
   ]
   const engineLine = useMemo(() => (live ? lineMoves(fen, live.line.slice(0, 8)) : []), [fen, live])
@@ -1025,6 +1040,22 @@ function PuzzleCard({
   return (
     <div className="stage train-stage">
       <section className="boardcol" aria-label="Puzzle board">
+        {(status === 'solved' || continuation) && (
+          <div className="engine-lines" aria-label="Engine lines">
+            {engineLines.slice(0, 2).map((line) => (
+              <div className="engine-line" key={line.pv.join(' ')}>
+                <span className={`engine-line-score ${line.eval.cp >= 0 ? 'white' : 'black'}`}>
+                  {evalText(line.eval)}
+                </span>
+                <span className="engine-line-pv">
+                  {lineMoves(fen, line.pv.slice(0, 8))
+                    .map((move) => move.text)
+                    .join(' ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
         <div
           className={`board-row train-board-row${status === 'solved' || continuation ? ' has-evaluation' : ''}`}
         >
@@ -1359,7 +1390,7 @@ function PuzzleCard({
               </button>
               <a
                 className="secondary"
-                href={`#/review/${record.gameId}?u=${encodeURIComponent(record.player)}`}
+                href={`/review/${record.gameId}?u=${encodeURIComponent(record.player)}`}
               >
                 Open the game
               </a>

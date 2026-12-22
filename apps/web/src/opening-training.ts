@@ -52,6 +52,14 @@ export function openingMoveLoss(beforeCp: number, afterCp: number, side: 'w' | '
   return Math.max(0, winPercent(sign * beforeCp) - winPercent(sign * afterCp))
 }
 
+export function shouldEvaluateOpeningPosition(showEvaluationBar: boolean, showBestMove: boolean) {
+  return showEvaluationBar || showBestMove
+}
+
+export function shouldShowOpeningEngineLines(showBoardEvaluation: boolean) {
+  return showBoardEvaluation
+}
+
 export function openingAttemptLabel(
   move: ParsedMove,
   before: LiveEval,

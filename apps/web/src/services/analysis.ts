@@ -1,4 +1,11 @@
-import { AnalysisAborted, MATE_CP, positionKey, terminal, type Eval } from '@chessreview/core'
+import {
+  AnalysisAborted,
+  MATE_CP,
+  positionKey,
+  terminal,
+  type AnalyseRequest,
+  type Eval,
+} from '@chessreview/core'
 import type { EngineHost } from './engine-host'
 
 /** The engine's view of a position the user is exploring. Separate from any stored review. */
@@ -6,6 +13,8 @@ export interface LiveEval {
   eval: Eval
   /** Best move and line (UCI); empty when the game is over. */
   line: string[]
+  /** Up to two strongest root lines. */
+  lines?: Array<{ eval: Eval; pv: string[] }>
   depth: number
 }
 
@@ -27,8 +36,13 @@ export class LiveAnalysis {
     private size = 256,
   ) {}
 
-  async analyse(fen: string, limits: Limits, signal?: AbortSignal): Promise<LiveEval> {
-    const key = `${positionKey(fen)}|${limits.depth}|${limits.nodes}`
+  async analyse(
+    fen: string,
+    limits: Limits,
+    signal?: AbortSignal,
+    position?: AnalyseRequest['position'],
+  ): Promise<LiveEval> {
+    const key = `${positionKey(fen)}|${limits.depth}|${limits.nodes}|${JSON.stringify(position ?? null)}`
     const hit = this.cache.get(key)
     if (hit) return hit
     if (signal?.aborted) throw new AnalysisAborted()
@@ -40,11 +54,20 @@ export class LiveAnalysis {
             mate: end.winner ? 0 : null,
           },
           line: [],
+          lines: [],
           depth: 0,
         }
       : await this.host.use(async (engine) => {
-          const r = await engine.analyse({ fen, depth: limits.depth, nodes: limits.nodes }, signal)
-          return { eval: r.eval, line: r.pv, depth: r.depth }
+          const r = await engine.analyse(
+            { fen, depth: limits.depth, nodes: limits.nodes, multiPv: 2, position },
+            signal,
+          )
+          return {
+            eval: r.eval,
+            line: r.pv,
+            lines: r.pvLines?.length ? r.pvLines : [{ eval: r.eval, pv: r.pv }],
+            depth: r.depth,
+          }
         })
     this.cache.set(key, result)
     if (this.cache.size > this.size) this.cache.delete(this.cache.keys().next().value!)

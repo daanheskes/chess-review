@@ -38,7 +38,8 @@ export async function evaluatePositions(
       const cp = end.winner === 'w' ? MATE_CP : end.winner === 'b' ? -MATE_CP : 0
       record = { cp, mate: end.winner ? 0 : null, best: null, secondCp: null, pv: [] }
     } else {
-      const r = await engine.analyse({ fen, depth, nodes }, signal)
+      const position = { fen: game.startFen, moves: game.moves.slice(0, i).map((m) => m.uci) }
+      const r = await engine.analyse({ fen, depth, nodes, position }, signal)
       record = { cp: r.eval.cp, mate: r.eval.mate, best: r.best, secondCp: null, pv: r.pv.slice(0, PV_PLIES) }
     }
     tick()
@@ -53,7 +54,8 @@ export async function evaluatePositions(
         .filter((m) => m !== played.uci)
         .sort()
       if (others.length > 0) {
-        const alt = await engine.analyse({ fen, depth, nodes, searchMoves: others }, signal)
+        const position = { fen: game.startFen, moves: game.moves.slice(0, i).map((m) => m.uci) }
+        const alt = await engine.analyse({ fen, depth, nodes, position, searchMoves: others }, signal)
         record.secondCp = alt.eval.cp
       }
     }

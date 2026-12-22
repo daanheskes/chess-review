@@ -1,4 +1,4 @@
-import { PRESETS, exportJson, exportPgn } from '@chessreview/core'
+import { PRESETS, exportJson, exportPgn, type AnalyseRequest } from '@chessreview/core'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { usePrefs } from './prefs'
 import { getLiveAnalysis, getReviewService, type JobState, type LiveEval } from './services'
@@ -73,7 +73,10 @@ export function useAsync<T>(key: string | null, load: (signal: AbortSignal) => P
  * The engine's live view of a position being explored, at the user's analysis setting. Moving on
  * cancels the search for the position left behind. Undefined until the answer for this position arrives.
  */
-export function useLiveEval(fen: string | null): {
+export function useLiveEval(
+  fen: string | null,
+  position?: AnalyseRequest['position'],
+): {
   live: LiveEval | undefined
   /** The previous answer, for display while the next one is on its way. */
   last: LiveEval | undefined
@@ -81,8 +84,8 @@ export function useLiveEval(fen: string | null): {
   error: unknown
 } {
   const { preset } = usePrefs()
-  const r = useAsync(fen === null ? null : `${fen}|${preset}`, (signal) =>
-    getLiveAnalysis().analyse(fen!, PRESETS[preset], signal),
+  const r = useAsync(fen === null ? null : `${fen}|${preset}|${JSON.stringify(position ?? null)}`, (signal) =>
+    getLiveAnalysis().analyse(fen!, PRESETS[preset], signal, position),
   )
   return { live: r.loading ? undefined : r.value, last: r.value, thinking: r.loading, error: r.error }
 }

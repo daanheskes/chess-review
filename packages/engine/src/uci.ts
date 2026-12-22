@@ -21,6 +21,7 @@ export interface UciOptions {
 interface Info {
   depth: number
   nodes: number
+  multipv: number
   score: { kind: 'cp' | 'mate'; value: number }
   pv: string[]
 }
@@ -38,11 +39,12 @@ export function parseInfo(line: string): Info | null {
   const pv = at('pv')
   const depth = num('depth')
   const nodes = num('nodes')
+  const multipv = num('multipv') ?? 1
   if (s < 0 || pv < 0 || depth === undefined || nodes === undefined) return null
   const kind = t[s + 1]
   const value = Number(t[s + 2])
   if ((kind !== 'cp' && kind !== 'mate') || Number.isNaN(value)) return null
-  return { depth, nodes, score: { kind, value }, pv: t.slice(pv + 1) }
+  return { depth, nodes, multipv, score: { kind, value }, pv: t.slice(pv + 1) }
 }
 
 /** White-POV centipawns and mate distance from an engine score, which UCI reports for the side to move. */
@@ -51,6 +53,13 @@ export function toWhitePov(score: Info['score'], turn: 'w' | 'b'): { cp: number;
   if (score.kind === 'cp') return { cp: sign * score.value, mate: null }
   const mate = sign * score.value
   return { cp: mate > 0 ? MATE_CP - mate : -MATE_CP - mate, mate }
+}
+
+/** Builds the UCI position command, including move history when supplied. */
+export function positionCommand(req: Pick<AnalyseRequest, 'fen' | 'position'>): string {
+  if (!req.position) return `position fen ${req.fen}`
+  const moves = req.position.moves.length > 0 ? ` moves ${req.position.moves.join(' ')}` : ''
+  return `position fen ${req.position.fen}${moves}`
 }
 
 /**
@@ -133,6 +142,7 @@ export class UciEngine implements Engine {
     if (this.dead) throw new EngineError(`engine failed: ${this.dead.message}`)
     const turn = req.fen.split(' ')[1] === 'b' ? 'b' : 'w'
     let last: Info | null = null
+    const pvLines = new Map<number, Info>()
     let aborted = false
 
     const onAbort = () => {
@@ -143,15 +153,20 @@ export class UciEngine implements Engine {
 
     const parts = [`go depth ${req.depth} nodes ${req.nodes}`]
     if (req.searchMoves?.length) parts.push(`searchmoves ${req.searchMoves.join(' ')}`)
+    this.transport.send(`setoption name MultiPV value ${req.multiPv ?? 1}`)
     this.transport.send('ucinewgame')
-    this.transport.send(`position fen ${req.fen}`)
+    this.transport.send(positionCommand(req))
     this.transport.send(parts.join(' '))
 
     try {
       const bestLine = await this.waitFor(
         (line) => {
           const info = parseInfo(line)
-          if (info) last = info
+          if (info) {
+            last = info
+            const previous = pvLines.get(info.multipv)
+            if (!previous || info.depth >= previous.depth) pvLines.set(info.multipv, info)
+          }
           return line.startsWith('bestmove')
         },
         this.opts.searchTimeoutMs ?? 120_000,
@@ -161,12 +176,20 @@ export class UciEngine implements Engine {
       const token = bestLine.split(/\s+/)[1]
       const info = last as Info | null
       if (!info) throw new EngineError(`engine returned no score for ${req.fen}`)
-      const best = (token && token !== '(none)' ? token : null) ?? info.pv[0] ?? null
+      const primary = pvLines.get(1) ?? info
+      const best = (token && token !== '(none)' ? token : null) ?? primary.pv[0] ?? null
       return {
-        eval: toWhitePov(info.score, turn),
+        eval: toWhitePov(primary.score, turn),
         best,
-        // The line must start with the move the engine chose; if the last info line disagrees, keep only that move.
-        pv: best === null ? [] : info.pv[0] === best ? info.pv : [best],
+        // MultiPV searches can finish on a secondary line. The primary evaluation and PV must come
+        // from multipv 1, not from whichever info line happened to arrive last.
+        pv: best === null ? [] : primary.pv[0] === best ? primary.pv : [best],
+        pvLines: [...pvLines.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([, line]) => ({
+            eval: toWhitePov(line.score, turn),
+            pv: line.pv,
+          })),
         depth: info.depth,
         nodes: info.nodes,
       }

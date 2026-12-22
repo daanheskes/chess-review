@@ -23,7 +23,17 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { openReview, reviewHash, type ReviewShare } from './App'
 import { EvalGraph } from './EvalGraph'
 import { EvalBar } from './EvalBar'
-import { explore, fenOf, play, stepTo, targets, type Exploration } from './explore'
+import {
+  engineArrows,
+  explore,
+  fenOf,
+  lineMoves,
+  play,
+  sortEngineLines,
+  stepTo,
+  targets,
+  type Exploration,
+} from './explore'
 import { ExplorePanel, MoveChips } from './ExplorePanel'
 import { cancelReview, downloadReview, useAsync, useLiveEval, useReviewState } from './hooks'
 import { LEGAL_MOVE_HOVER_COLOR, LegalMoveMarker, SQUARE_MARK_COLOR } from './LegalMoveMarker'
@@ -37,7 +47,7 @@ import { overlayFor } from './tactics'
 import { describePosition } from './describe'
 import { formatRemaining } from './services/eta'
 import { engineIdFor, fetchSharedGame, getReviewService } from './services'
-import { compareDepth, presetFor } from './services/review-depth'
+import { compareDepth, presetFor, shouldRefreshBestLine } from './services/review-depth'
 
 const MOVE_LIST_BADGES: ReadonlySet<Label> = new Set([
   'Brilliant',
@@ -72,7 +82,7 @@ export function ReviewPage({
   })
   useEffect(() => {
     if (recoveryKey && !recovery.loading && recovery.value && recovery.value !== id)
-      location.hash = reviewHash(recovery.value, me, share, initialPly)
+      history.replaceState(null, '', reviewHash(recovery.value, me, share, initialPly))
   }, [recoveryKey, recovery.loading, recovery.value, id, me, share, initialPly])
 
   if (state?.status === 'done')
@@ -100,7 +110,7 @@ export function ReviewPage({
                   ? state.message
                   : 'This review isn’t on this device. Reviews are stored in your browser, so open the game from your list again.'}
             </p>
-            <a href="#/">Back to your games</a>
+            <a href="/">Back to your games</a>
           </>
         ) : (
           <div className="progress" role="status">
@@ -124,7 +134,8 @@ export function ReviewPage({
                 className="ghost"
                 onClick={() => {
                   void cancelReview(id)
-                  location.hash = '#/'
+                  history.pushState(null, '', '/')
+                  dispatchEvent(new PopStateEvent('popstate'))
                 }}
               >
                 Cancel
@@ -221,12 +232,31 @@ export function ReviewView({
   }
   const exploreFen = exploring ? fenOf(exploring) : null
   const fen = exploreFen ?? (bestShown ? review.fens[ply - 1]! : review.fens[ply]!)
+  const reviewPosition = (at: number) => ({
+    fen: review.fens[0]!,
+    moves: review.moves.slice(0, at).map((m) => m.uci),
+  })
+  const exploringPosition = exploring
+    ? { fen: exploring.root, moves: exploring.moves.slice(0, exploring.at) }
+    : null
+  const positionLines = useLiveEval(
+    fen,
+    exploringPosition ?? (bestShown ? reviewPosition(ply - 1) : reviewPosition(ply)),
+  )
   const positionCheck = checkStatus(fen)
-  const { live, last, thinking } = useLiveEval(exploreFen)
+  const { live, last, thinking } = useLiveEval(exploreFen, exploringPosition ?? undefined)
   const savedLine = ply > 0 ? (review.lines[ply - 1] ?? []) : []
-  const needsLine =
-    active && !exploring && move && move.bestUci && move.bestUci !== move.uci && savedLine.length < 2
-  const refreshedLine = useLiveEval(needsLine ? review.fens[ply - 1]! : null)
+  const needsLine = shouldRefreshBestLine(
+    active,
+    !!exploring,
+    showBestAlternative,
+    !!move && !!move.bestUci && move.bestUci !== move.uci,
+    savedLine.length,
+  )
+  const refreshedLine = useLiveEval(
+    needsLine ? review.fens[ply - 1]! : null,
+    needsLine ? reviewPosition(ply - 1) : undefined,
+  )
   const liveLine = !refreshedLine.error && refreshedLine.live?.line.length ? refreshedLine.live.line : null
   const bestLine =
     needsLine && liveLine ? liveLine : savedLine.length ? savedLine : move?.bestUci ? [move.bestUci] : []
@@ -300,23 +330,49 @@ export function ReviewView({
             endSquare: move.uci.slice(2, 4),
             color: 'rgba(200,64,60,0.75)',
           },
-          { startSquare: move.bestUci.slice(0, 2), endSquare: move.bestUci.slice(2, 4), color: '#2E8B62' },
+          ...(refreshedLine.live
+            ? engineArrows(
+                sortEngineLines(
+                  refreshedLine.live.lines ?? [
+                    { eval: refreshedLine.live.eval, pv: refreshedLine.live.line },
+                  ],
+                  fen.split(' ')[1] === 'b' ? 'b' : 'w',
+                ),
+                fen.split(' ')[1] === 'b' ? 'b' : 'w',
+              )
+            : [
+                {
+                  startSquare: move.bestUci.slice(0, 2),
+                  endSquare: move.bestUci.slice(2, 4),
+                  color: '#2E8B62',
+                },
+              ]),
         ]
       : showBest && !exploring && currentBest
-        ? [
-            {
-              startSquare: currentBest.slice(0, 2),
-              endSquare: currentBest.slice(2, 4),
-              color: '#2E8B62',
-            },
-          ]
+        ? refreshedLine.live
+          ? engineArrows(
+              sortEngineLines(
+                refreshedLine.live.lines ?? [{ eval: refreshedLine.live.eval, pv: refreshedLine.live.line }],
+                fen.split(' ')[1] === 'b' ? 'b' : 'w',
+              ),
+              fen.split(' ')[1] === 'b' ? 'b' : 'w',
+            )
+          : [
+              {
+                startSquare: currentBest.slice(0, 2),
+                endSquare: currentBest.slice(2, 4),
+                color: '#2E8B62',
+              },
+            ]
         : []
   // While exploring, show the engine's choice.
   const exploreArrows: typeof moveArrows = []
   if (exploring) {
-    const best = showBest ? live?.line[0] : undefined
-    if (best)
-      exploreArrows.push({ startSquare: best.slice(0, 2), endSquare: best.slice(2, 4), color: '#2E8B62' })
+    if (showBest && live) {
+      const lines = live.lines ?? [{ eval: live.eval, pv: live.line }]
+      const turn = exploreFen?.split(' ')[1] === 'b' ? 'b' : 'w'
+      exploreArrows.push(...engineArrows(sortEngineLines(lines, turn), turn))
+    }
   }
   // The tactic's own arrow, unless it repeats one already drawn.
   const drawn = [...moveArrows, ...exploreArrows]
@@ -341,7 +397,7 @@ export function ReviewView({
   // While exploring, the live eval; until it arrives, the bar holds the last one it had.
   const shownEval = exploring ? (live ?? last)?.eval : review.evals[evalPly]
   const win = shownEval ? winPercent(shownEval.cp) : (review.winSeries[evalPly] ?? 50)
-  const evalLabel = exploring && thinking ? '…' : shownEval ? evalText(shownEval) : '…'
+  const evalLabel = exploring && thinking && !shownEval ? '…' : shownEval ? evalText(shownEval) : '…'
   const opening = [review.eco, review.opening].filter(Boolean).join(' ')
   const copyShareLink = async () => {
     try {
@@ -456,6 +512,36 @@ export function ReviewView({
                 clock={clockOf(top)}
                 active={turn === top[0]}
               />
+              {(() => {
+                const positionLive = exploring ? (live ?? last) : (positionLines.live ?? positionLines.last)
+                const shownPly = bestShown ? ply - 1 : ply
+                const savedEval = review.evals[shownPly]
+                const savedPv = review.lines[shownPly]
+                const lines = positionLive
+                  ? sortEngineLines(
+                      positionLive.lines ?? [{ eval: positionLive.eval, pv: positionLive.line }],
+                      turn === 'b' ? 'b' : 'w',
+                    ).slice(0, 2)
+                  : savedEval && savedPv?.length
+                    ? [{ eval: savedEval, pv: savedPv }]
+                    : []
+                return (
+                  <div className="engine-lines" aria-label="Engine lines">
+                    {lines.slice(0, 2).map((line) => (
+                      <div className="engine-line" key={line.pv.join(' ')}>
+                        <span className={`engine-line-score ${line.eval.cp >= 0 ? 'white' : 'black'}`}>
+                          {evalText(line.eval)}
+                        </span>
+                        <span className="engine-line-pv">
+                          {lineMoves(fen, line.pv.slice(0, 8))
+                            .map((move) => move.text)
+                            .join(' ')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })()}
               <div className="board-row">
                 <EvalBar win={win} evalLabel={evalLabel} orientation={orientation} />
                 {/* Screen readers get the position in words; the drawn board (which can be dragged on to
