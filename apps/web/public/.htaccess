@@ -1,0 +1,8 @@
+RewriteEngine On
+
+# Apache/XAMPP SPA fallback. Assets and existing files are served normally.
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+RewriteRule ^ index.html [L]

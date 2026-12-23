@@ -26,7 +26,7 @@ export function registerServiceWorker(): void {
           const next = reg.installing
           next?.addEventListener('statechange', () => next.state === 'installed' && offer(next))
         })
-        // The app never navigates (routes live in the hash), so look for a new deploy now and then.
+        // SPA routes do not trigger full page loads, so look for a new deploy now and then.
         setInterval(() => void reg.update().catch(() => undefined), 60 * 60 * 1000)
       },
       // Offline support is an extra: the app works the same without it (e.g. in private windows).

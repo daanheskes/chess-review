@@ -39,6 +39,7 @@ import { ReviewView } from './Review'
 import { getPuzzleService, getReviewService, type StoredReview, type SyncProgress } from './services'
 import { useSyncState } from './services/sync'
 import { bestReviews } from './services/review-depth'
+import { routeLocation } from './routing'
 
 const PHASE_NAMES: Record<Phase, string> = {
   opening: 'Opening',
@@ -54,7 +55,7 @@ const DAILY_GOAL = 10
 const startOfDay = (t: number) => new Date(t).setHours(0, 0, 0, 0)
 
 function navigateTrainView(view: 'puzzles' | 'mistakes') {
-  const params = new URLSearchParams(location.search)
+  const params = new URLSearchParams(routeLocation().search)
   if (view === 'mistakes') params.set('tab', 'mistakes')
   else {
     params.delete('tab')

@@ -4,6 +4,7 @@ import { openReview, type ReviewShare } from './App'
 import { useAsync, useQueue } from './hooks'
 import { usePrefs } from './prefs'
 import { AppHeader } from './AppHeader'
+import { routeLocation } from './routing'
 import { SampleTrace } from './SampleTrace'
 import { Segmented } from './Segmented'
 import { HistoryChevron, HistoryList } from './HistoryList'
@@ -304,8 +305,9 @@ function Hero(props: Parameters<typeof SearchForm>[0]) {
 }
 
 function playerFromUrl(): { name: string; source: Source } | null {
-  const platform = new URLSearchParams(location.search).get('platform')
-  const match = location.pathname.match(/^\/([^/]+)$/)
+  const route = routeLocation()
+  const platform = new URLSearchParams(route.search).get('platform')
+  const match = route.pathname.match(/^\/([^/]+)$/)
   if (!match || (platform !== 'c' && platform !== 'l')) return null
   try {
     const name = decodeURIComponent(match[1]!).trim()
@@ -325,7 +327,11 @@ export function Home() {
   const [query, setQuery] = useState<Query | null>(() => {
     const user = initialPlayer?.name ?? rememberedPlayer()
     return user
-      ? { source: initialPlayer?.source ?? rememberedSource(), user, ...(initialPlayer ? { refresh: 0 } : {}) }
+      ? {
+          source: initialPlayer?.source ?? rememberedSource(),
+          user,
+          ...(initialPlayer ? { refresh: 0 } : {}),
+        }
       : null
   })
   const queue = useQueue()
@@ -350,8 +356,9 @@ export function Home() {
         rememberSearch({ name: query!.user, source: query!.source })
         requestSync()
       }
+      const route = routeLocation()
       const url = `/${encodeURIComponent(query!.user)}?platform=${query!.source === 'chesscom' ? 'c' : 'l'}`
-      if (`${location.pathname}${location.search}` !== url) {
+      if (`${route.pathname}${route.search}` !== url) {
         if (query!.refresh === undefined) history.replaceState(null, '', url)
         else history.pushState(null, '', url)
       }

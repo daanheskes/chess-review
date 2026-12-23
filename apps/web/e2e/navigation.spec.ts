@@ -13,3 +13,10 @@ test('main navigation updates routes without loading a new document', async ({ p
     .poll(() => page.evaluate(() => (window as Window & { __spaSentinel?: string }).__spaSentinel))
     .toBe('preserved')
 })
+
+test('train route loads through normal SPA navigation', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Train' }).click()
+  await expect(page).toHaveURL(/\/train$/)
+  await expect(page.getByRole('heading', { name: /train/i })).toBeVisible()
+})

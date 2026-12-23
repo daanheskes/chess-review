@@ -4,7 +4,7 @@ import { Home } from './Home'
 import { applyUpdate, useUpdateReady } from './offline'
 import { ReviewPage } from './Review'
 import type { ReviewPlatform } from './services/shared-game'
-import { navigateTo } from './routing'
+import { navigateTo, routeLocation } from './routing'
 
 export interface ReviewShare {
   platform: ReviewPlatform
@@ -76,9 +76,7 @@ function trainFocus(search: string): {
 export function App({ lichessLoginError = null }: { lichessLoginError?: string | null }) {
   const [historyVersion, setHistoryVersion] = useState(0)
   useEffect(() => {
-    const onPop = () => {
-      setHistoryVersion((version) => version + 1)
-    }
+    const onPop = () => setHistoryVersion((version) => version + 1)
     const onClick = (event: MouseEvent) => {
       if (
         event.defaultPrevented ||
@@ -92,12 +90,23 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
       const anchor = event.target instanceof Element ? event.target.closest('a') : null
       if (!anchor || anchor.target || anchor.hasAttribute('download')) return
       const href = anchor.getAttribute('href')
-      if (!href || href.startsWith('http://') || href.startsWith('https://') || href.startsWith('//'))
+      if (
+        !href ||
+        href.startsWith('#') ||
+        href.startsWith('http://') ||
+        href.startsWith('https://') ||
+        href.startsWith('//')
+      )
         return
       const url = new URL(href, location.href)
       if (url.origin !== location.origin || url.hash) return
       event.preventDefault()
       navigateTo(`${url.pathname}${url.search}`)
+    }
+    if (location.hash.startsWith('#/')) {
+      const legacy = location.hash.slice(1)
+      history.replaceState(null, '', legacy)
+      onPop()
     }
     addEventListener('popstate', onPop)
     addEventListener('click', onClick)
@@ -108,18 +117,8 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
   }, [])
 
   const updateReady = useUpdateReady()
-  if (location.hash.startsWith('#/')) {
-    const legacy = location.hash.slice(1)
-    const target =
-      legacy === '/'
-        ? location.pathname !== '/' && /^\/[^/]+$/.test(location.pathname)
-          ? `${location.pathname}${location.search}`
-          : '/'
-        : legacy
-    history.replaceState(null, '', target)
-  }
-  const pathname = location.pathname
-  const route = parse(pathname, location.search)
+  const { pathname, search } = routeLocation()
+  const route = parse(pathname, search)
   return (
     <>
       {lichessLoginError && (
@@ -141,17 +140,11 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
         </Suspense>
       ) : pathname === '/train' ? (
         <Suspense fallback={null}>
-          <TrainPage {...trainFocus(location.search)} />
+          <TrainPage {...trainFocus(search)} />
         </Suspense>
       ) : pathname === '/openings' || pathname.startsWith('/openings/') ? (
         <Suspense fallback={null}>
-          <LearnPage
-            route={pathname}
-            navigate={(next) => {
-              history.pushState(null, '', next)
-              dispatchEvent(new PopStateEvent('popstate'))
-            }}
-          />
+          <LearnPage route={pathname} navigate={(next) => navigateTo(next)} />
         </Suspense>
       ) : route ? (
         <ReviewPage id={route.id} me={route.me} share={route.share} initialPly={route.initialPly} />
@@ -176,6 +169,5 @@ export function reviewHash(id: string, me: string | null, share: ReviewShare | n
 }
 
 export function openReview(id: string, me: string | null, share: ReviewShare | null = null, initialPly = 0) {
-  history.pushState(null, '', reviewHash(id, me, share, initialPly))
-  dispatchEvent(new PopStateEvent('popstate'))
+  navigateTo(reviewHash(id, me, share, initialPly))
 }
