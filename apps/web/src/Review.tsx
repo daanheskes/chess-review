@@ -242,9 +242,10 @@ export function ReviewView({
   const positionLines = useLiveEval(
     fen,
     exploringPosition ?? (bestShown ? reviewPosition(ply - 1) : reviewPosition(ply)),
+    200,
   )
   const positionCheck = checkStatus(fen)
-  const { live, last, thinking } = useLiveEval(exploreFen, exploringPosition ?? undefined)
+  const { live, last, thinking } = useLiveEval(exploreFen, exploringPosition ?? undefined, 200)
   const savedLine = ply > 0 ? (review.lines[ply - 1] ?? []) : []
   const needsLine = shouldRefreshBestLine(
     active,
@@ -256,6 +257,7 @@ export function ReviewView({
   const refreshedLine = useLiveEval(
     needsLine ? review.fens[ply - 1]! : null,
     needsLine ? reviewPosition(ply - 1) : undefined,
+    200,
   )
   const liveLine = !refreshedLine.error && refreshedLine.live?.line.length ? refreshedLine.live.line : null
   const bestLine =
