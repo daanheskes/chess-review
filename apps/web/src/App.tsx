@@ -4,6 +4,7 @@ import { Home } from './Home'
 import { applyUpdate, useUpdateReady } from './offline'
 import { ReviewPage } from './Review'
 import type { ReviewPlatform } from './services/shared-game'
+import { navigateTo } from './routing'
 
 export interface ReviewShare {
   platform: ReviewPlatform
@@ -96,10 +97,7 @@ export function App({ lichessLoginError = null }: { lichessLoginError?: string |
       const url = new URL(href, location.href)
       if (url.origin !== location.origin || url.hash) return
       event.preventDefault()
-      if (`${url.pathname}${url.search}` !== `${location.pathname}${location.search}`) {
-        history.pushState(null, '', `${url.pathname}${url.search}`)
-        dispatchEvent(new PopStateEvent('popstate'))
-      }
+      navigateTo(`${url.pathname}${url.search}`)
     }
     addEventListener('popstate', onPop)
     addEventListener('click', onClick)
